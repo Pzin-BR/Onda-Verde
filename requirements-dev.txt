@@ -1,0 +1,4 @@
+# Dependências para DESENVOLVER/TESTAR (inclui as de execução)
+-r requirements.txt
+pytest>=8.0
+playwright>=1.40    # só para tests/test_e2e_browser.py e tests/test_integracao_completa.py; depois: playwright install chromium

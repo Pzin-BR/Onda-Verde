@@ -1,0 +1,4 @@
+# Dependências de EXECUÇÃO (Python 3.10+)
+Flask>=3.0,<4
+reportlab>=4.0      # PDF dos relatórios (sem ele a API responde 501 e o CSV continua funcionando)
+matplotlib>=3.8     # gráficos dos relatórios PDF

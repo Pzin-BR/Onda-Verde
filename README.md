@@ -1,1 +1,165 @@
-# Onda-Verde
+# Onda Verde — gerenciamento inteligente de semáforos com prioridade para ambulâncias
+
+**Simulação computacional 100 % software.** Não há Arduino, ESP32, RFID, sensores, GPS ou qualquer hardware: o sistema
+simula uma ambulância percorrendo uma rota enquanto um algoritmo de **onda verde adaptativa** coordena os semáforos dos
+cruzamentos, sempre respeitando as regras de segurança do ciclo semafórico. A ambulância simulada **obedece aos semáforos
+do backend**; por isso comparar **SEM × COM onda verde** tem significado: a diferença de tempo vem de quantas vezes ela
+precisou parar.
+
+> Tudo o que se move ou muda aqui é simulado. A rede de 9 cruzamentos, as rotas e as 3 ambulâncias iniciais são **dados de
+> demonstração** (selo `DEMO`, posição `FICTÍCIO`). Veja [Dados reais × fictícios](#dados-reais--fictícios).
+
+## Funcionalidades
+
+- **Controle de semáforos** por cruzamento (via principal × transversal) com verde, amarelo, entrelinha (todos vermelhos),
+  verde mínimo, retenção máxima e coordenação entre os cruzamentos de uma mesma rota.
+- **Onda verde adaptativa:** ETA recalculado a cada passo, janelas de passagem, política para ambulâncias simultâneas,
+  registro de janelas perdidas, encerramento da prioridade a cada passagem.
+- **Central de monitoramento:** indicadores, mapa (Leaflet/OpenStreetMap, com modo esquemático offline), semáforos ao vivo,
+  atendimentos em andamento e **todos os acontecimentos em tempo real** com filtros.
+- **Painel da ambulância** (interface separada): rota, posição, velocidade, ETA, próximos cruzamentos e situação da onda verde.
+- **Cadastros:** ambulâncias (identificador digital + PIN), cruzamentos e tempos de fase, locais, rotas.
+- **Histórico, resultados e relatórios:** experimentos pareados SEM × COM, gráficos, PDF e CSV.
+- **Acesso por perfil:** operador/administrador × equipe da ambulância.
+
+## Tecnologias
+
+Python 3.10+ · Flask · SQLite · Server-Sent Events (tempo real) · HTML/CSS/JavaScript puro · Leaflet + OpenStreetMap ·
+Chart.js · ReportLab + Matplotlib (PDF) · pytest + Playwright (testes). Leaflet e Chart.js vêm embutidos
+(`ondaverde/static/vendor`): a aplicação funciona sem internet (só os *tiles* do mapa precisam dela).
+
+## Arquitetura (resumo)
+
+```
+navegador (central / painel da ambulância) ── REST + SSE ──► Flask (api.py)
+                                                              │
+                                  World (world.py) ◄── fonte da verdade, tempo simulado
+              ┌──────────────┬──────────────┴────────────┬─────────────┐
+        PhaseEngine      WavePlanner                 Vehicle        Recorder → SQLite + eventos ao vivo
+     (segurança, 1 por   (ETA, janelas,         (obedece à luz)
+       cruzamento)        política)
+```
+
+O navegador só desenha o que o servidor envia. Um laço em segundo plano avança a simulação com ou sem tela aberta.
+Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) e [`docs/ALGORITMOS.md`](docs/ALGORITMOS.md).
+
+## Instalação
+
+```bash
+python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt                          # execução (Flask, ReportLab, Matplotlib)
+```
+
+## Configuração
+
+Copie `.env.example` para `.env` (opcional). Principais variáveis (todas têm padrão seguro para uso local):
+
+| Variável | Padrão | Função |
+|---|---|---|
+| `ONDA_VERDE_ENV` | `local` | `local` = demonstração neste computador; `production` = **sem credenciais padrão** |
+| `ONDA_VERDE_ADMIN_PASSWORD` | — | senha do administrador na 1ª execução (**obrigatória** em `production`, mín. 10 caracteres) |
+| `ONDA_VERDE_HOST` / `PORT` | `127.0.0.1` / `5000` | o modo local **recusa** iniciar fora de 127.0.0.1 |
+| `ONDA_VERDE_DATA` | `data` | pasta do banco SQLite (persistente) |
+| `ONDA_VERDE_SECRET` | gerada em `data/secret.key` | chave de assinatura das sessões |
+| `ONDA_VERDE_COOKIE_SECURE` | `0` | `1` se servir por HTTPS |
+| `ONDA_VERDE_RETENTION_DAYS` | `0` | `0` = **nunca apagar** registros; `N` apaga só o ciclo ocioso mais antigo que N dias |
+
+## Execução
+
+```bash
+python run.py        # http://127.0.0.1:5000
+```
+
+O banco é criado em `data/onda_verde.db` e **persiste entre reinicializações** (para zerar, apague a pasta `data/`).
+Bancos de versões anteriores são migrados automaticamente, sem perda de dados.
+
+## Acesso ao sistema
+
+**Credenciais de DEMONSTRAÇÃO — valem somente no ambiente local (`ONDA_VERDE_ENV=local`) e na primeira criação do banco:**
+
+| Perfil | Usuário | Senha / PIN |
+|---|---|---|
+| Operador / Administrador | `admin` | `admin123` |
+| Equipe da ambulância | `AMB-01` / `AMB-02` / `AMB-03` | `1111` / `2222` / `3333` |
+
+Troque a senha do administrador em **Alterar senha** (menu lateral); o sistema avisa enquanto a senha de demonstração estiver
+em uso. Senhas e PINs são guardados apenas como *hash*. Em `production` essas credenciais não existem.
+
+## Como iniciar uma ocorrência
+
+1. Entre como `admin` → **Central de monitoramento** → cartão **Novo atendimento**.
+2. Escolha a ambulância, a **origem** e o **destino**: o sistema identifica a rota e lista os semáforos do caminho.
+3. Defina emergência (crítica/alta/média), cenário (COM/SEM onda verde) e velocidade-alvo → **Iniciar atendimento**.
+   (A equipe também pode iniciar a própria ocorrência no painel da ambulância, entrando com identificador + PIN.)
+4. Acompanhe no mapa, nos semáforos e nos eventos. Use 2x/5x/10x para acelerar; **Pausar**, **Parada simulada** e
+   alteração de velocidade recalculam ETA e janelas na hora.
+
+## Como funciona a onda verde (resumo)
+
+A cada 0,1 s simulado, para cada cruzamento à frente (até 90 s de ETA): calcula o **ETA** a partir da posição, velocidade e
+aceleração; monta a **janela** de passagem (com antecedência que cresce com a velocidade, pois o verde precisa abrir antes de o
+motorista ter de frear); e pede prioridade ao **motor de fases**, que só executa se for seguro (nunca viola amarelo, entrelinha,
+verde mínimo ou retenção máxima). Se a troca segura não cabe no prazo, **não força o verde** e registra *janela perdida*. Ao
+passar pelo cruzamento a prioridade dele termina; ao fim do atendimento tudo volta ao ciclo normal. Com várias ambulâncias:
+mesma via compartilha o verde; vias diferentes disputam por **nível de emergência → menor ETA → ordem de solicitação**.
+
+## Como funciona a simulação
+
+A ambulância tem cinemática (aceleração 2,5 m/s², frenagem 3 m/s², emergência 6 m/s²) e, a cada passo, lê a **luz real do
+motor de fases** na via por onde chega: segue no verde, para na faixa de retenção no vermelho (e retoma quando abre), decide
+parar ou atravessar no amarelo conforme a distância de frenagem. O movimento é interpolado sobre a rota configurada (distâncias
+entre cruzamentos informadas no cadastro). Não há GPS: posição, velocidade, distância percorrida/restante e ETA são calculados
+pelo simulador e enviados ao vivo para as duas interfaces.
+
+## Como visualizar resultados
+
+**Resultados e estatísticas** → *Experimento comparativo*: escolha rota, repetições e semente. Cada repetição sorteia a fase
+inicial dos semáforos e roda a mesma rota SEM e COM onda verde **a partir do mesmo estado inicial** (comparação pareada).
+Veja gráficos, tabela por repetição e exporte **PDF/CSV**. Os resultados nunca são pré-fabricados: vêm das simulações
+executadas. Números de referência e definições das métricas: [`docs/ALGORITMOS.md`](docs/ALGORITMOS.md).
+
+## Dados reais × fictícios
+
+- A rede de demonstração é **fictícia**: coordenadas em Bagé/RS, mas cruzamentos e nomes de ruas inventados. A interface mostra
+  isso no mapa ("Rede de DEMONSTRAÇÃO: posições e rotas SIMULADAS"), nos selos `FICTÍCIO`/`DEMO` e nas dicas dos marcadores.
+- Toda **rota é simulada** (o veículo é movido pelo simulador ao longo de segmentos retos entre pontos).
+- **Não incluí coordenadas de ruas reais de Bagé** neste projeto: o ambiente de desenvolvimento não tinha acesso ao
+  OpenStreetMap para conferi-las, e apresentar coordenadas não conferidas como reais seria falso. Em vez disso há ferramentas
+  para **você** montar uma rota real de demonstração:
+  1. *Rotas e semáforos → Locais*: crie origem/destino; **Escolher no mapa**, clique sobre o ponto real (use o zoom) e, depois de
+     conferir, marque **Real — conferida no mapa**.
+  2. *Cruzamentos*: crie cada cruzamento real da rota do mesmo modo, com os nomes das ruas e os tempos de fase.
+  3. *Rotas*: monte a rota (ordem dos cruzamentos, via de chegada, **Sugerir distâncias pelo mapa**; ajuste se a rua for curva).
+  Uma rota só é exibida como **real** se origem, destino e **todos** os cruzamentos forem reais; o movimento e os semáforos
+  continuam simulados. Prefira trechos retos (a rota liga os pontos em linha reta).
+- Sem internet o mapa de fundo não carrega; aparece um fundo esquemático e a simulação segue funcionando.
+
+## Testes
+
+```bash
+pip install -r requirements-dev.txt      # + pytest e playwright
+playwright install chromium              # só para os 3 testes de navegador
+python -m pytest tests -q                # 117 testes (ou: -m "not browser" para 114, sem navegador)
+```
+
+Resultado da execução final: ver [`docs/AUDITORIA.md`](docs/AUDITORIA.md) e [`docs/TESTES.md`](docs/TESTES.md).
+
+## Estrutura
+
+```
+run.py  .env.example  requirements.txt  requirements-dev.txt  pytest.ini
+ondaverde/   phase_engine.py  wave.py  vehicle.py  world.py  geo.py        núcleo (algoritmos e simulação)
+             database.py  recorder.py  metrics.py  experiments.py  reports.py  seed.py   dados e resultados
+             api.py  app.py  config.py                                       servidor, API, segurança
+             static/  (login, central, painel da ambulância; vendor/ = Leaflet e Chart.js)
+tests/       117 testes · docs/  ARQUITETURA · ALGORITMOS · TESTES · AUDITORIA
+```
+
+## Limitações
+
+- Simulação: sem tráfego comum; o ETA assume via livre; sem GPS nem semáforos reais.
+- Autenticação adequada a TCC/laboratório (sessão assinada, hash, limite de tentativas, CSP, proteção CSRF), **não** a exposição
+  na internet. O servidor é o de desenvolvimento do Flask.
+- Novos tempos de fase valem a partir do próximo ciclo; o deslocamento inicial do ciclo só vale ao reiniciar o servidor.
+- Uma ambulância só **não consegue parar** no vermelho se estiver mais perto da faixa que a distância de frenagem (p. ex.
+  acelerada ou pausada muito perto); isso é registrado como evento de **erro** (limite físico do veículo simulado).
