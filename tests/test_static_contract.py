@@ -59,4 +59,4 @@ def test_sem_dependencia_externa_alem_dos_tiles_do_mapa():
         for f in files:
             txt = open(os.path.join(base, f), encoding="utf-8").read()
             hosts = set(re.findall(r"https?://([a-z0-9.\-]+)", txt))
-            assert hosts <= {"tile.openstreetmap.org", "www.w3.org"}, (f, hosts)
+            assert hosts <= {"basemaps.cartocdn.com", "www.w3.org"}, (f, hosts)

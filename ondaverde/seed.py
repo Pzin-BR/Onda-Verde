@@ -3,41 +3,45 @@
 Dados de DEMONSTRAÇÃO (cadastros iniciais). Todos são gravados com demo=1 e aparecem na interface com o
 selo "DEMO". São apenas cadastros: nenhum resultado, atendimento ou métrica é criado de antemão.
 
-As coordenadas ficam em Bagé/RS, mas a rede é FICTÍCIA: os cruzamentos e nomes de ruas não correspondem a
-cruzamentos reais nem a semáforos reais.
+Os cruzamentos abaixo correspondem a locais semaforizados divulgados para Bagé/RS. As coordenadas são aproximações
+de referências públicas próximas; não são levantamento municipal nem posições conferidas em campo.
 """
 from . import config as C
 from .geo import haversine_m
 
 LOCAIS = [
     ("BASE", "Base SAMU Central", "BASE", -31.3300, -54.1210),
-    ("HOSP1", "Hospital Regional (demo)", "HOSPITAL", -31.3300, -54.1005),
-    ("HOSP2", "Pronto-Socorro Sul (demo)", "HOSPITAL", -31.3325, -54.1030),
+    ("HOSP1", "UPA", "HOSPITAL", -31.3300, -54.1005),
+    ("HOSP2", "Santa Casa de Caridade", "HOSPITAL", -31.3325, -54.1030),
     ("OCOR1", "Ocorrência — Bairro Norte", "OCORRENCIA", -31.3270, -54.1090),
 ]
 
-# id, lat, lon, via principal (L-O), via transversal (N-S), deslocamento do ciclo (s)
+# id, nome do cruzamento, lat/lon aproximados, vias principal/transversal, deslocamento do ciclo (s)
+# Cruzamentos divulgados pela Prefeitura e pela imprensa local:
+# https://www.bage.rs.gov.br/noticias/municipio-comprara-seis-semaforos-de-ultima-geracao-para-area-central
+# https://www.bage.rs.gov.br/noticias/ssm-finaliza-instalacao-de-semaforos-e-sinalizacao-em-tres-novos-pontos
+# https://www.jornalminuano.com.br/noticia/2024/08/30/esquina-da-salgado-filho-com-osorio-passa-a-contar-com-semaforo
 SEMAFOROS = [
-    ("S1", -31.3300, -54.1180, "Av. Central", "Rua das Palmeiras", 0),
-    ("S2", -31.3300, -54.1150, "Av. Central", "Rua do Comércio", 17),
-    ("S3", -31.3300, -54.1120, "Av. Central", "Rua Sete de Setembro", 36),
-    ("S4", -31.3300, -54.1090, "Av. Central", "Rua da Paz", 8),
-    ("S5", -31.3300, -54.1060, "Av. Central", "Rua dos Ipês", 29),
-    ("S6", -31.3300, -54.1030, "Av. Central", "Rua Bela Vista", 44),
-    ("S7", -31.3325, -54.1180, "Rua Sul", "Rua das Palmeiras", 12),
-    ("S8", -31.3325, -54.1120, "Rua Sul", "Rua Sete de Setembro", 31),
-    ("S9", -31.3325, -54.1060, "Rua Sul", "Rua dos Ipês", 5),
+    ("S1", "Av. Sete de Setembro x Rua General Neto", -31.3306, -54.1053, "Av. Sete de Setembro", "Rua General Neto", 0),
+    ("S2", "Av. Sete de Setembro x Rua Ismael Soares", -31.3294, -54.1044, "Av. Sete de Setembro", "Rua Ismael Soares", 17),
+    ("S3", "Av. Sete de Setembro x Rua Félix da Cunha", -31.3282, -54.1035, "Av. Sete de Setembro", "Rua Félix da Cunha", 36),
+    ("S4", "Av. Marechal Floriano x Av. General Neto", -31.3298, -54.1035, "Av. Marechal Floriano", "Av. General Neto", 8),
+    ("S5", "Av. General Osório x Av. Juvêncio Lemos", -31.3312, -54.1071, "Av. General Osório", "Av. Juvêncio Lemos", 29),
+    ("S6", "Av. General Osório x Rua José Otávio", -31.3294, -54.1073, "Av. General Osório", "Rua José Otávio", 44),
+    ("S7", "Av. General Osório x Rua Alan Kardec", -31.3225, -54.1090, "Av. General Osório", "Rua Alan Kardec", 12),
+    ("S8", "Av. Marechal Floriano x Rua Venâncio Aires", -31.3173, -54.1055, "Av. Marechal Floriano", "Rua Venâncio Aires", 31),
+    ("S9", "Av. Marechal Floriano x Rua Tenente Pedro Fagundes de Oliveira", -31.3190, -54.1060,
+     "Av. Marechal Floriano", "Rua Tenente Pedro Fagundes de Oliveira", 5),
 ]
 
 # rota: id, nome, origem, destino, [(semáforo, via de chegada)]
 ROTAS = [
-    ("ROTA_A", "Corredor Av. Central", "BASE", "HOSP1",
-     [("S1", "PRINCIPAL"), ("S2", "PRINCIPAL"), ("S3", "PRINCIPAL"), ("S4", "PRINCIPAL"),
-      ("S5", "PRINCIPAL"), ("S6", "PRINCIPAL")]),
-    ("ROTA_B", "Via Sul com conversão", "BASE", "HOSP2",
-     [("S1", "PRINCIPAL"), ("S7", "TRANSVERSAL"), ("S8", "PRINCIPAL"), ("S9", "PRINCIPAL")]),
-    ("ROTA_C", "Bairro Norte → Hospital", "OCOR1", "HOSP1",
-     [("S4", "TRANSVERSAL"), ("S5", "PRINCIPAL"), ("S6", "PRINCIPAL")]),
+    ("ROTA_A", "Corredor central — Sete de Setembro", "BASE", "HOSP1",
+     [("S1", "PRINCIPAL"), ("S2", "PRINCIPAL"), ("S3", "PRINCIPAL"), ("S4", "TRANSVERSAL")]),
+    ("ROTA_B", "Corredor central — General Osório", "BASE", "HOSP2",
+     [("S7", "PRINCIPAL"), ("S5", "PRINCIPAL"), ("S6", "PRINCIPAL")]),
+    ("ROTA_C", "Ligação norte — Marechal Floriano", "OCOR1", "HOSP1",
+     [("S8", "TRANSVERSAL"), ("S9", "PRINCIPAL"), ("S3", "TRANSVERSAL")]),
 ]
 
 AMBULANCIAS = [
@@ -71,18 +75,48 @@ def seed_if_empty(db, demo=None, admin_user=None, admin_password=None):
     if db.query_one("SELECT COUNT(*) AS n FROM semaforos")["n"] == 0 and db.query_one("SELECT COUNT(*) AS n FROM locais")["n"] == 0:
         for lid, nome, tipo, lat, lon in LOCAIS:
             db.save_local(lid, nome, tipo, lat, lon, demo=1)
-        for sid, lat, lon, vp, vt, off in SEMAFOROS:
-            db.save_semaforo({"id": sid, "nome": sid, "lat": lat, "lon": lon, "via_principal": vp, "via_transversal": vt,
+        for sid, nome, lat, lon, vp, vt, off in SEMAFOROS:
+            db.save_semaforo({"id": sid, "nome": nome, "lat": lat, "lon": lon, "via_principal": vp, "via_transversal": vt,
                               "verde_principal_s": 25, "verde_transversal_s": 18, "amarelo_s": 3, "entrelinha_s": 2,
-                              "verde_minimo_s": 8, "retencao_max_s": 45, "deslocamento_s": off, "demo": 1})
+                              "verde_minimo_s": 8, "retencao_max_s": 45, "deslocamento_s": off,
+                              "georef": "APROXIMADO", "demo": 1})
         loc = {l[0]: (l[3], l[4]) for l in LOCAIS}
-        sem = {s[0]: (s[1], s[2]) for s in SEMAFOROS}
+        sem = {s[0]: (s[2], s[3]) for s in SEMAFOROS}
         for rid, nome, o, d, stops in ROTAS:
             prev, paradas = loc[o], []
             for sid, via in stops:
                 paradas.append({"semaforo_id": sid, "via": via, "distancia_anterior_m": _d(prev, sem[sid])})
                 prev = sem[sid]
             db.save_rota(rid, nome, o, d, _d(prev, loc[d]), paradas, demo=1)
+    if demo:
+        # Atualiza apenas os nove pontos do seed antigo (IDs S1-S9 e nome ainda igual ao ID).
+        # Cadastros demo que um administrador já personalizou ficam intactos.
+        seeded_ids = {s[0] for s in SEMAFOROS}
+        for sid, nome, lat, lon, vp, vt, off in SEMAFOROS:
+            row = db.get_semaforo(sid)
+            if row and row.get("demo") and row["nome"] == sid:
+                db.save_semaforo({**row, "nome": nome, "lat": lat, "lon": lon,
+                                  "via_principal": vp, "via_transversal": vt,
+                                  "georef": "APROXIMADO"}, create=False)
+        # Recalcula distâncias das rotas originais de demonstração após mover os pontos.
+        loc = {l["id"]: l for l in db.list_locais()}
+        sem = {s["id"]: (s["lat"], s["lon"]) for s in db.list_semaforos() if s["id"] in seeded_ids}
+        for rid, nome, origem, destino, stops in ROTAS:
+            route = db.get_rota(rid)
+            if not route or not route.get("demo") or route["nome"] not in ("Corredor Av. Central", "Via Sul com conversão", "Bairro Norte → Hospital"):
+                continue
+            prev, paradas = (loc[origem]["lat"], loc[origem]["lon"]), []
+            for sid, via in stops:
+                paradas.append({"semaforo_id": sid, "via": via, "distancia_anterior_m": _d(prev, sem[sid])})
+                prev = sem[sid]
+            db.save_rota(rid, nome, origem, destino, _d(prev, (loc[destino]["lat"], loc[destino]["lon"])), paradas,
+                         demo=1, create=False)
+        # Atualiza os locais demonstrativos já existentes em bancos da versão anterior.
+        for lid, old_name, name in (("HOSP1", "Hospital Regional (demo)", "UPA"),
+                                    ("HOSP2", "Pronto-Socorro Sul (demo)", "Santa Casa de Caridade")):
+            row = db.get_local(lid)
+            if row and row.get("demo") and row["nome"] == old_name:
+                db.execute("UPDATE locais SET nome=? WHERE id=?", (name, lid))
     if demo and db.query_one("SELECT COUNT(*) AS n FROM ambulancias")["n"] == 0:
         for codigo, nome, placa, tipo, pin in AMBULANCIAS:
             db.create_ambulancia(codigo, nome, placa, tipo, pin, demo=1)

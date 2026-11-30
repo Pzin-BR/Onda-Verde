@@ -106,6 +106,7 @@ def test_cabecalhos_de_seguranca(app, admin):
         h = r.headers
         csp = h["Content-Security-Policy"]
         assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
+        assert "https://basemaps.cartocdn.com" in csp.split("img-src")[1].split(";")[0]
         assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
         assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY" and h["Referrer-Policy"] == "same-origin"
     assert "no-store" in admin.get("/api/estado").headers["Cache-Control"]

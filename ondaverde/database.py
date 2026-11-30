@@ -20,7 +20,7 @@ from contextlib import contextmanager
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
@@ -55,6 +55,7 @@ CREATE TABLE IF NOT EXISTS experimentos (
 CREATE TABLE IF NOT EXISTS atendimentos (
     id INTEGER PRIMARY KEY AUTOINCREMENT, ambulancia TEXT NOT NULL, rota_id TEXT, rota_nome TEXT,
     origem_id TEXT, destino_id TEXT, origem_nome TEXT, destino_nome TEXT,
+    local_chamado_id TEXT, local_chamado_nome TEXT,
     nivel_emergencia TEXT DEFAULT 'ALTA', cenario TEXT DEFAULT 'COM_ONDA_VERDE',
     origem_dado TEXT DEFAULT 'SIMULACAO', experimento_id INTEGER, par_id INTEGER,
     iniciado_por TEXT, inicio TEXT NOT NULL, fim TEXT, status TEXT DEFAULT 'EM_ANDAMENTO',
@@ -125,6 +126,10 @@ class Database:
             cols = [r["name"] for r in self.conn.execute(f"PRAGMA table_info({tabela})").fetchall()]
             if "georef" not in cols:
                 self.conn.execute(f"ALTER TABLE {tabela} ADD COLUMN georef TEXT DEFAULT 'FICTICIO'")
+        at_cols = [r["name"] for r in self.conn.execute("PRAGMA table_info(atendimentos)").fetchall()]
+        for col in ("local_chamado_id", "local_chamado_nome"):
+            if col not in at_cols:
+                self.conn.execute(f"ALTER TABLE atendimentos ADD COLUMN {col} TEXT")
         if atual < SCHEMA_VERSION:
             self.conn.execute("INSERT OR REPLACE INTO meta(chave, valor) VALUES('schema_version', ?)", (str(SCHEMA_VERSION),))
 
@@ -288,8 +293,9 @@ class Database:
             "FROM rota_semaforos rs JOIN semaforos s ON s.id = rs.semaforo_id WHERE rs.rota_id = ? ORDER BY rs.ordem",
             (rid,))
         total = sum(p["distancia_anterior_m"] for p in paradas) + (r["distancia_final_m"] or 0)
-        # a rota só é "real" se TODOS os pontos (origem, cruzamentos, destino) foram marcados como posição real
-        georef = "REAL" if o and d and o["georef"] == d["georef"] == "REAL" and all(p["georef"] == "REAL" for p in paradas) else "FICTICIO"
+        refs = [p["georef"] for p in ([o, d] + list(paradas)) if p]
+        georef = ("REAL" if refs and all(x == "REAL" for x in refs) else
+                  "APROXIMADO" if "APROXIMADO" in refs else "FICTICIO")
         return {"georef": georef, "id": r["id"], "nome": r["nome"], "origem": o, "destino": d, "origem_id": r["origem_id"],
                 "destino_id": r["destino_id"], "distancia_final_m": r["distancia_final_m"], "paradas": paradas,
                 "distancia_total_m": round(total, 1), "demo": r["demo"]}
@@ -323,6 +329,7 @@ class Database:
     # ------------------------------------------------------------ atendimentos
     def create_atendimento(self, d):
         cols = ["ambulancia", "rota_id", "rota_nome", "origem_id", "destino_id", "origem_nome", "destino_nome",
+                "local_chamado_id", "local_chamado_nome",
                 "nivel_emergencia", "cenario", "origem_dado", "experimento_id", "par_id", "iniciado_por",
                 "distancia_total_m", "fator_simulacao", "parametros_json"]
         vals = [d.get(c) for c in cols]
@@ -332,6 +339,14 @@ class Database:
     def finish_atendimento(self, aid, fields):
         sets = ", ".join(f"{k} = ?" for k in fields)
         self.execute(f"UPDATE atendimentos SET fim = ?, {sets} WHERE id = ?", (now_str(), *fields.values(), aid))
+
+    def update_atendimento_destination(self, aid, destino_id, destino_nome, rota_nome, distancia_total_m):
+        self.execute("UPDATE atendimentos SET destino_id=?, destino_nome=?, rota_nome=?, distancia_total_m=? WHERE id=?",
+                     (destino_id, destino_nome, rota_nome, distancia_total_m, aid))
+
+    def update_atendimento_route(self, aid, rota_nome, distancia_total_m):
+        self.execute("UPDATE atendimentos SET rota_nome=?, distancia_total_m=? WHERE id=?",
+                     (rota_nome, distancia_total_m, aid))
 
     def get_atendimento(self, aid):
         return self.query_one("SELECT * FROM atendimentos WHERE id = ?", (aid,))

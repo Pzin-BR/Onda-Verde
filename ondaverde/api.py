@@ -22,6 +22,7 @@ KNOWN_EVENT_TYPES = [
     "AMBULANCIA_EXCLUIDA", "ATENDIMENTO_INICIADO", "DESLOCAMENTO_INICIADO", "DESLOCAMENTO_PAUSADO",
     "DESLOCAMENTO_RETOMADO", "VELOCIDADE_ALTERADA", "PARADA_SIMULADA", "ETA_RECALCULADO", "PRIORIDADE_CONCEDIDA",
     "PRIORIDADE_RECUSADA", "SEMAFORO_VERDE", "SEMAFORO_AMARELO", "SEMAFORO_VERMELHO", "PASSAGEM", "JANELA_PERDIDA",
+    "CHEGADA_AO_CHAMADO", "DESTINO_HOSPITAL_DEFINIDO", "ROTA_RECALCULADA",
     "PRIORIDADE_ENCERRADA", "ATENDIMENTO_CONCLUIDO", "ATENDIMENTO_ENCERRADO", "RETENCAO_MAXIMA", "CONFIG_ALTERADA",
     "ERRO"]
 
@@ -370,8 +371,8 @@ def locais_list():
 
 def _georef(d, default="FICTICIO"):
     g = str(d.get("georef", default)).upper()
-    if g not in ("REAL", "FICTICIO"):
-        raise WorldError("georef deve ser REAL (posição conferida no mapa) ou FICTICIO (demonstração).")
+    if g not in ("REAL", "APROXIMADO", "FICTICIO"):
+        raise WorldError("georef deve ser REAL (conferida), APROXIMADO (referência pública) ou FICTICIO (demonstração).")
     return g
 
 
@@ -507,6 +508,18 @@ def rotas_search():
     return jsonify(rows)
 
 
+@bp.get("/rotas/automatica")
+@login_required()
+def rotas_automatica():
+    call_id = request.args.get("local_chamado")
+    if not call_id:
+        raise WorldError("Informe o local do chamado.")
+    route = ctx().world.calculate_route(call_id)
+    route["sugestao_adaptativa"] = True
+    route["criterio_sugestao"] = "vias cadastradas nos semáforos, distância estimada e fase atual dos sinais"
+    return jsonify(route)
+
+
 def _rota_fields(c, d):
     origem, destino = _s(d, "origem_id", 20), _s(d, "destino_id", 20)
     if origem == destino:
@@ -592,25 +605,33 @@ def _own_or_admin(codigo):
 @login_required()
 def at_start():
     c, d = ctx(), body()
+    if "velocidade_kmh" in d:
+        raise WorldError("A velocidade do atendimento é informada pelo sensor simulado.")
     codigo = str(d.get("ambulancia", session.get("ambulancia") or "")).strip().upper()
     _own_or_admin(codigo)
-    rota = d.get("rota_id")
-    if not rota:
-        o, de = d.get("origem_id"), d.get("destino_id")
-        if not o or not de:
-            raise WorldError("Informe a rota ou origem e destino.")
-        cands = sorted((r for r in c.db.list_rotas() if r["origem_id"] == o and r["destino_id"] == de),
-                       key=lambda r: r["distancia_total_m"])
-        if not cands:
-            raise WorldError("Não há rota cadastrada entre esta origem e este destino.", 404)
-        rota = cands[0]["id"]
+    call_id = d.get("local_chamado_id")
+    if not call_id:
+        raise WorldError("Informe o local do chamado.")
     scenario = d.get("cenario", "COM_ONDA_VERDE")
     if session["papel"] == "EQUIPE":
         scenario = "COM_ONDA_VERDE"        # a equipe não escolhe cenário experimental
-    aid = c.world.start_atendimento(codigo, rota, scenario, d.get("nivel", "ALTA"), d.get("velocidade_kmh"),
-                                    iniciado_por=("equipe " if session["papel"] == "EQUIPE" else "operador ") + session["usuario"],
-                                    start_paused=bool(d.get("iniciar_pausado")))
-    return jsonify({"id": aid, "rota_id": rota}), 201
+    aid, route = c.world.start_atendimento_automatico(
+        codigo, call_id, scenario, d.get("nivel", "ALTA"),
+        iniciado_por=("equipe " if session["papel"] == "EQUIPE" else "operador ") + session["usuario"],
+        start_paused=bool(d.get("iniciar_pausado")))
+    return jsonify({"id": aid, "rota_id": route["id"], "rota_nome": route["nome"],
+                    "distancia_total_m": route["distancia_total_m"],
+                    "tempo_estimado_s": route["tempo_estimado_s"]}), 201
+
+
+@bp.post("/atendimentos/<int:aid>/destino")
+@login_required()
+def at_destination(aid):
+    c, d = ctx(), body()
+    v = _active_for(aid)
+    route = c.world.choose_hospital(v.codigo, _s(d, "destino_id", 20))
+    return jsonify({"ok": True, "rota_nome": route["nome"], "distancia_total_m": route["distancia_total_m"],
+                    "destino": route["destino"]["nome"]})
 
 
 def _active_for(aid):
@@ -636,10 +657,14 @@ def at_action(aid, acao):
         w.resume(v.codigo)
     elif acao == "encerrar":
         w.finish(v.codigo)
-    elif acao == "velocidade":
-        w.set_speed(v.codigo, body().get("velocidade_kmh"))
     elif acao == "parada":
         w.simulate_stop(v.codigo, body().get("duracao_s"))
+    elif acao == "recalcular":
+        route = w.recalculate_route(v.codigo)
+        return jsonify({"ok": True, "rota_nome": route["nome"],
+                        "distancia_total_m": route["distancia_total_m"],
+                        "distancia_restante_m": max(0.0, route["distancia_total_m"] - v.s),
+                        "destino": route["destino"]["nome"]})
     else:
         raise WorldError("Ação desconhecida.", 404)
     return jsonify({"ok": True})

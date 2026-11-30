@@ -27,6 +27,7 @@ class Vehicle:
                  cruise_kmh=C.DEFAULT_CRUISE_KMH, accel=C.ACCEL_MPS2, t0=0.0):
         self.codigo = codigo
         self.geo = geometry
+        self.awaiting_hospital = bool(geometry.route.get("aguardando_destino"))
         self.scenario = scenario
         self.atendimento_id = atendimento_id
         self.nivel = nivel
@@ -73,7 +74,7 @@ class Vehicle:
     # ---- consultas -------------------------------------------------------
     @property
     def active(self):
-        return self.status in ("EM_ANDAMENTO", "PAUSADO")
+        return self.status in ("EM_ANDAMENTO", "PAUSADO", "AGUARDANDO_DESTINO")
 
     def is_holding(self, now):
         return self.paused or now < self.hold_until
@@ -96,6 +97,9 @@ class Vehicle:
     def step(self, dt, now, light_fn):
         """Avança dt segundos. light_fn(sid, via) -> 'VERDE'|'AMARELO'|'VERMELHO'. Retorna passagens ocorridas."""
         if not self.active:
+            return []
+        if self.awaiting_hospital and self.s >= self.geo.length - 1e-6:
+            self.s, self.v, self.status = self.geo.length, 0.0, "AGUARDANDO_DESTINO"
             return []
         holding = self.is_holding(now)
         target = 0.0 if holding else self.v_target
@@ -181,6 +185,9 @@ class Vehicle:
 
         if self.s >= self.geo.length - 1e-6:
             self.s, self.v = self.geo.length, 0.0
-            self.status = "CONCLUIDO"
-            self.t_end = now
+            if self.awaiting_hospital:
+                self.status = "AGUARDANDO_DESTINO"
+            else:
+                self.status = "CONCLUIDO"
+                self.t_end = now
         return out

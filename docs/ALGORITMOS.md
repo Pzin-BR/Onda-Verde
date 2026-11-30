@@ -26,8 +26,8 @@ Padrão: verde P 25 s, verde T 18 s, amarelo 3 s, entrelinha 2 s (ciclo de 53 s)
 - sem pedido, vale o ciclo normal. Ao retirar o pedido, o verde estendido termina e o ciclo segue normalmente.
 
 `min_time_until_green` calcula o menor tempo seguro até abrir o verde de `X` (usando o verde *mínimo* das fases intermediárias,
-pois a prioridade pode cortá-las). O pedido traz também um **prazo** (`deadline`): o instante limite para o verde abrir sem que
-a ambulância precise frear. Se `agora + menor_tempo > prazo`, a janela está perdida (sinalizada uma vez por transição).
+pois a prioridade pode cortá-las). O pedido traz também um **prazo** (`deadline`): o instante limite para o verde abrir até a
+ambulância alcançar a meia distância. Se `agora + menor_tempo > prazo`, a janela está perdida (sinalizada uma vez por transição).
 (Antes da auditoria o critério era o *fim* da janela, largo demais: esperas reais ficavam sem registro.)
 Mudanças de tempos de fase só entram em vigor no início do próximo ciclo.
 
@@ -39,10 +39,11 @@ A cada passo, para cada ambulância COM onda verde e cada cruzamento ainda não 
    e segue constante. Parada simulada soma o tempo restante; ambulância pausada não tem ETA (nenhuma janela é reservada e os
    semáforos voltam ao normal). É recalculado **do zero a cada passo**: qualquer mudança de posição, velocidade, parada ou
    retomada altera as janelas imediatamente. Não há tabela de tempos fixos.
-2. **Janela**: `[ETA − tb, ETA + ta]` com `ta = 3 + 0,08·ETA` s e `tb = max(2, v/(2·a_conforto) + 1) + 0,08·ETA` s, onde `v` = maior entre
-   a velocidade atual e a velocidade-alvo. O verde precisa abrir **antes** do ponto de decisão do motorista (a `v/(2a)` da faixa:
-   ≈ 2,8 s a 60 km/h, 3,7 s a 80 km/h), por isso a antecedência cresce com a velocidade; e como previsões distantes são mais
-   incertas, cresce também com o ETA. O **prazo** é `ETA − v/(2·a_conforto)`.
+2. **Janela**: começa no ETA até o ponto médio da distância restante ao cruzamento e termina após a chegada prevista (`ETA + ta`,
+   com `ta = 3 + 0,08·ETA` s). Assim, o verde deve estar aberto quando a ambulância percorrer metade do trajeto restante,
+   dando tempo para o tráfego à frente escoar antes de sua chegada. O ETA até o ponto médio é calculado com a cinemática atual;
+   o prazo para abrir o verde é esse instante. O motor mantém amarelo, entrelinha, verde mínimo e retenção máxima: se a troca
+   não couber com segurança até o prazo, sinaliza `JANELA_PERDIDA` e não força o verde.
 3. **Pedido** ao cruzamento: via por onde a rota chega + janela. O motor decide a execução (seção 1).
 4. **Passagem**: registra luz, espera, ETA previsto×real; encerra a prioridade **daquele** cruzamento (`PRIORIDADE_ENCERRADA`) e
    recalcula os seguintes. Ao terminar o atendimento todos os pedidos caem e o sistema volta a NORMAL.
@@ -82,7 +83,7 @@ Assim o tempo de viagem **emerge** do comportamento real dos semáforos (nada é
 - Definições: *tempo total* = duração do atendimento concluído; *tempo parado* = v < 0,3 m/s retida por semáforo ou parada
   simulada; *nº de paradas* = vezes que parou retida por semáforo; *espera média por parada* = tempo parado em semáforos ÷ paradas;
   *onda cumprida* (por cruzamento) = **verde ao cruzar a faixa e sem parar**; *janela perdida* = a troca segura mais rápida não cabe
-  no prazo para a ambulância passar sem frear (pode terminar em desaceleração ou parada); *erro do ETA* = ETA real − previsto, com previsão feita ~10 s antes da passagem;
+  no prazo para abrir o verde até a meia distância (a ambulância pode terminar em desaceleração ou parada); *erro do ETA* = ETA real − previsto, com previsão feita ~10 s antes da passagem;
   *redução* = (tempo_SEM − tempo_COM) / tempo_SEM × 100.
 - Atendimentos interrompidos não entram nas médias; com poucos dados o sistema avisa (nunca inventa números).
 

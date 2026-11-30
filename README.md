@@ -7,7 +7,8 @@ do backend**; por isso comparar **SEM × COM onda verde** tem significado: a dif
 precisou parar.
 
 > Tudo o que se move ou muda aqui é simulado. A rede de 9 cruzamentos, as rotas e as 3 ambulâncias iniciais são **dados de
-> demonstração** (selo `DEMO`, posição `FICTÍCIO`). Veja [Dados reais × fictícios](#dados-reais--fictícios).
+> demonstração** (selo `DEMO`). Os cruzamentos seed usam coordenadas aproximadas de locais semaforizados documentados;
+> não representam levantamento municipal. Veja [Dados reais × fictícios](#dados-reais--fictícios).
 
 ## Funcionalidades
 
@@ -15,7 +16,7 @@ precisou parar.
   verde mínimo, retenção máxima e coordenação entre os cruzamentos de uma mesma rota.
 - **Onda verde adaptativa:** ETA recalculado a cada passo, janelas de passagem, política para ambulâncias simultâneas,
   registro de janelas perdidas, encerramento da prioridade a cada passagem.
-- **Central de monitoramento:** indicadores, mapa (Leaflet/OpenStreetMap, com modo esquemático offline), semáforos ao vivo,
+- **Central de monitoramento:** indicadores, mapa (Leaflet com tiles CARTO e dados OpenStreetMap, com modo esquemático offline), semáforos ao vivo,
   atendimentos em andamento e **todos os acontecimentos em tempo real** com filtros.
 - **Painel da ambulância** (interface separada): rota, posição, velocidade, ETA, próximos cruzamentos e situação da onda verde.
 - **Cadastros:** ambulâncias (identificador digital + PIN), cruzamentos e tempos de fase, locais, rotas.
@@ -26,7 +27,7 @@ precisou parar.
 
 Python 3.10+ · Flask · SQLite · Server-Sent Events (tempo real) · HTML/CSS/JavaScript puro · Leaflet + OpenStreetMap ·
 Chart.js · ReportLab + Matplotlib (PDF) · pytest + Playwright (testes). Leaflet e Chart.js vêm embutidos
-(`ondaverde/static/vendor`): a aplicação funciona sem internet (só os *tiles* do mapa precisam dela).
+(`ondaverde/static/vendor`): a aplicação funciona sem internet (só os *tiles* CARTO do mapa precisam dela).
 
 ## Arquitetura (resumo)
 
@@ -88,28 +89,32 @@ em uso. Senhas e PINs são guardados apenas como *hash*. Em `production` essas c
 ## Como iniciar uma ocorrência
 
 1. Entre como `admin` → **Central de monitoramento** → cartão **Novo atendimento**.
-2. Escolha a ambulância, a **origem** e o **destino**: o sistema identifica a rota e lista os semáforos do caminho.
-3. Defina emergência (crítica/alta/média), cenário (COM/SEM onda verde) e velocidade-alvo → **Iniciar atendimento**.
+2. Escolha a ambulância e o **local do chamado**. A base é definida pelo cadastro do tipo `BASE`; o sistema escolhe os
+   cruzamentos candidatos e consulta o roteador de ruas OpenStreetMap/OSRM para desenhar e simular o caminho sobre as vias.
+3. Defina emergência (crítica/alta/média) e cenário (COM/SEM onda verde) → **Iniciar atendimento**. A ambulância sai da base e
+   segue ao chamado. Quando chegar, escolha entre **UPA** e **Santa Casa de Caridade**; o sistema calcula a continuação mais
+   rápida. A velocidade exibida vem de um sensor simulado, que lê a velocidade instantânea calculada para a ambulância.
    (A equipe também pode iniciar a própria ocorrência no painel da ambulância, entrando com identificador + PIN.)
-4. Acompanhe no mapa, nos semáforos e nos eventos. Use 2x/5x/10x para acelerar; **Pausar**, **Parada simulada** e
-   alteração de velocidade recalculam ETA e janelas na hora.
+4. Acompanhe no mapa, nos semáforos e nos eventos. Use 2x/5x/10x para acelerar; **Pausar** e **Parada simulada**
+   recalculam ETA e janelas na hora.
 
 ## Como funciona a onda verde (resumo)
 
 A cada 0,1 s simulado, para cada cruzamento à frente (até 90 s de ETA): calcula o **ETA** a partir da posição, velocidade e
-aceleração; monta a **janela** de passagem (com antecedência que cresce com a velocidade, pois o verde precisa abrir antes de o
-motorista ter de frear); e pede prioridade ao **motor de fases**, que só executa se for seguro (nunca viola amarelo, entrelinha,
-verde mínimo ou retenção máxima). Se a troca segura não cabe no prazo, **não força o verde** e registra *janela perdida*. Ao
-passar pelo cruzamento a prioridade dele termina; ao fim do atendimento tudo volta ao ciclo normal. Com várias ambulâncias:
+aceleração; pede que o verde esteja aberto quando a ambulância alcançar metade da distância restante, para o tráfego à frente
+ter tempo de escoar; e mantém a prioridade até a passagem, respeitando o limite de retenção máxima. O motor de fases só executa
+uma troca se for segura (nunca viola amarelo, entrelinha ou verde mínimo). Se a troca segura não cabe no prazo, **não força o
+verde** e registra *janela perdida*. Ao passar pelo cruzamento a prioridade dele termina; ao fim do atendimento tudo volta ao
+ciclo normal. Com várias ambulâncias:
 mesma via compartilha o verde; vias diferentes disputam por **nível de emergência → menor ETA → ordem de solicitação**.
 
 ## Como funciona a simulação
 
 A ambulância tem cinemática (aceleração 2,5 m/s², frenagem 3 m/s², emergência 6 m/s²) e, a cada passo, lê a **luz real do
 motor de fases** na via por onde chega: segue no verde, para na faixa de retenção no vermelho (e retoma quando abre), decide
-parar ou atravessar no amarelo conforme a distância de frenagem. O movimento é interpolado sobre a rota configurada (distâncias
-entre cruzamentos informadas no cadastro). Não há GPS: posição, velocidade, distância percorrida/restante e ETA são calculados
-pelo simulador e enviados ao vivo para as duas interfaces.
+parar ou atravessar no amarelo conforme a distância de frenagem. O movimento é interpolado sobre a geometria viária retornada
+pelo OSRM, passando pelos cruzamentos usados para a onda verde. Não há GPS: posição, velocidade, distância percorrida/restante
+e ETA são calculados pelo simulador e enviados ao vivo para as duas interfaces.
 
 ## Como visualizar resultados
 
@@ -120,19 +125,29 @@ executadas. Números de referência e definições das métricas: [`docs/ALGORIT
 
 ## Dados reais × fictícios
 
-- A rede de demonstração é **fictícia**: coordenadas em Bagé/RS, mas cruzamentos e nomes de ruas inventados. A interface mostra
-  isso no mapa ("Rede de DEMONSTRAÇÃO: posições e rotas SIMULADAS"), nos selos `FICTÍCIO`/`DEMO` e nas dicas dos marcadores.
-- Toda **rota é simulada** (o veículo é movido pelo simulador ao longo de segmentos retos entre pontos).
-- **Não incluí coordenadas de ruas reais de Bagé** neste projeto: o ambiente de desenvolvimento não tinha acesso ao
-  OpenStreetMap para conferi-las, e apresentar coordenadas não conferidas como reais seria falso. Em vez disso há ferramentas
-  para **você** montar uma rota real de demonstração:
+- Os nove cruzamentos do seed usam nomes de locais semaforizados documentados em Bagé, mas suas coordenadas são **aproximadas**
+  a partir de referências públicas próximas. A interface identifica essa condição com `APROXIMADO`; base, hospitais e ocorrência
+  continuam sendo pontos de demonstração `FICTÍCIO`.
+- As rotas cadastradas não determinam o caminho do atendimento. A sugestão é calculada para cada trecho e pode ser atualizada
+  manualmente a partir da posição atual quando a equipe recebe informação de mudança. O sistema usa os cruzamentos cadastrados
+  e pede ao OSRM uma geometria que acompanha as ruas do OpenStreetMap entre eles.
+- A aplicação não recebe automaticamente dados de trânsito, acidentes, bloqueios ou obras. Essas mudanças precisam ser
+  comunicadas à equipe, e a equipe pode atualizar a sugestão. O mapa de ruas é dado cartográfico, sem trânsito ao vivo; o
+  deslocamento e os semáforos continuam simulados.
+- O roteador recebe as coordenadas de origem, destino e cruzamentos. Configure `ONDA_VERDE_ROUTING_URL` para apontar a uma
+  instância OSRM própria; sem conexão com o serviço, uma nova sugestão é recusada em vez de desenhar atalhos em linha reta.
+- A Prefeitura divulgou cruzamentos para implantação no Centro e a instalação concluída de três semáforos adicionais; as
+  referências estão nos comunicados de [implantação no Centro](https://www.bage.rs.gov.br/noticias/municipio-comprara-seis-semaforos-de-ultima-geracao-para-area-central)
+  e [instalação dos três pontos](https://www.jornalminuano.com.br/noticia/2025/03/09/instalacao-de-semaforos-em-tres-cruzamentos-da-cidade-e-concluida).
+  Há ferramentas para conferir e ajustar as posições no mapa:
   1. *Rotas e semáforos → Locais*: crie origem/destino; **Escolher no mapa**, clique sobre o ponto real (use o zoom) e, depois de
      conferir, marque **Real — conferida no mapa**.
   2. *Cruzamentos*: crie cada cruzamento real da rota do mesmo modo, com os nomes das ruas e os tempos de fase.
   3. *Rotas*: monte a rota (ordem dos cruzamentos, via de chegada, **Sugerir distâncias pelo mapa**; ajuste se a rua for curva).
   Uma rota só é exibida como **real** se origem, destino e **todos** os cruzamentos forem reais; o movimento e os semáforos
-  continuam simulados. Prefira trechos retos (a rota liga os pontos em linha reta).
-- Sem internet o mapa de fundo não carrega; aparece um fundo esquemático e a simulação segue funcionando.
+  continuam simulados. Rotas de experimento salvas manualmente preservam suas distâncias cadastradas.
+- Sem internet o mapa de fundo não carrega; aparece um fundo esquemático. Para iniciar um novo atendimento ou recalcular uma
+  sugestão, o servidor precisa alcançar o roteador configurado (ou uma instância OSRM local).
 
 ## Testes
 

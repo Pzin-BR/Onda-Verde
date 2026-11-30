@@ -84,7 +84,7 @@ def _secret():
     return open(C.SECRET_FILE).read().strip()
 
 
-CSP = ("default-src 'self'; img-src 'self' data: https://tile.openstreetmap.org https://*.tile.openstreetmap.org; "
+CSP = ("default-src 'self'; img-src 'self' data: https://basemaps.cartocdn.com; "
        "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 
@@ -108,7 +108,7 @@ def create_app(db_path=None, start_runner=True, secret=None, env=None, admin_pas
                           demo=demo)
     app.extensions["ov"] = ctx
     world.emit("SISTEMA_INICIADO", f"Sistema Onda Verde iniciado ({'modo DEMONSTRAÇÃO local' if demo else 'modo produção'}): "
-                                   f"{len(world.semaforos)} cruzamento(s), {len(world.routes)} rota(s) disponíveis.", "SUCESSO")
+                                   f"{len(world.semaforos)} cruzamento(s), {len(world.routes)} rota(s) de referência.", "SUCESSO")
     if start_runner:
         ctx.runner = Runner(world, stopping)
         ctx.runner.start()

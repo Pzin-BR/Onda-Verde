@@ -49,7 +49,8 @@ de frenagem (ambulância acelerada/pausada muito perto da faixa), registradas co
 
 - A rede é fictícia. **Não incluí coordenadas de ruas reais de Bagé**: sem acesso ao OpenStreetMap neste ambiente não pude conferi-las e
   não vou apresentá-las como reais. O sistema traz a ferramenta (Escolher no mapa + marcar "Real") para você montar a rota real.
-- Rotas ligam os pontos em linha reta (sem traçado curvo); o movimento é sempre simulado, sem GPS.
+- As rotas manuais dos experimentos ainda usam os pontos/distâncias cadastrados. Os atendimentos ao vivo agora obtêm a
+  geometria das ruas via OSRM/OpenStreetMap; o movimento segue simulado, sem GPS.
 - Cerca de 11 % das passagens COM têm janela perdida (estrutural: verde mínimo + amarelo + entrelinha); ≈ 10 % das passagens COM têm
   desaceleração forte mesmo sem parada total — a métrica "onda cumprida" (sem parar) não as mostra; o relatório explica.
 - A suíte de navegador não rodou em Python 3.10 por falta do Chromium nesse ambiente (rodou no 3.12).

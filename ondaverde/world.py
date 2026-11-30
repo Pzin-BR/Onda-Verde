@@ -17,6 +17,8 @@ from .phase_engine import LIGHTS, PhaseEngine
 from .vehicle import Vehicle
 from .wave import WavePlanner
 from .database import TIMING_COLS
+from .speed_sensor import SimulatedSpeedSensor
+from .route_planner import plan_to_call, plan_to_hospital, plan_from_current_position, RoutePlanError
 
 SCENARIOS = ("COM_ONDA_VERDE", "SEM_ONDA_VERDE")
 OV_LUZ = {"VERDE": "VERDE", "AMARELO": "AMARELO", "VERMELHO": "VERMELHO"}
@@ -46,6 +48,7 @@ class World:
         self.semaforos, self.routes = {}, {}
         self.engine = None
         self._offsets = offsets
+        self.speed_sensor = SimulatedSpeedSensor()
         self.reload_network()
         self.planner = WavePlanner(self)
 
@@ -88,6 +91,85 @@ class World:
     def _light(self, sid, via):
         return self.engine.light_for(sid, via)
 
+    def calculate_route(self, local_chamado_id):
+        with self.lock:
+            try:
+                return plan_to_call(self, local_chamado_id)
+            except RoutePlanError as e:
+                raise WorldError(str(e), e.code)
+
+    def start_atendimento_automatico(self, codigo, local_chamado_id,
+                                     scenario="COM_ONDA_VERDE", nivel="ALTA", iniciado_por="operador",
+                                     start_paused=False):
+        with self.lock:
+            route = self.calculate_route(local_chamado_id)
+            self.routes[route["id"]] = {"data": route, "geo": RouteGeometry(route)}
+            try:
+                aid = self.start_atendimento(codigo, route["id"], scenario, nivel,
+                                             iniciado_por=iniciado_por, start_paused=start_paused)
+            except Exception:
+                self.routes.pop(route["id"], None)
+                raise
+            return aid, route
+
+    def choose_hospital(self, codigo, hospital_id):
+        with self.lock:
+            v = self._get_active(codigo)
+            if not v.awaiting_hospital or v.s < v.geo.length - 1e-6:
+                raise WorldError("O destino hospitalar só pode ser escolhido após a chegada ao chamado.", 409)
+            try:
+                leg = plan_to_hospital(self, v.geo.route["local_chamado_id"], hospital_id)
+            except RoutePlanError as e:
+                raise WorldError(str(e), e.code)
+            try:
+                v.geo.append_leg(leg)
+            except ValueError as e:
+                raise WorldError(str(e), 409)
+            v.awaiting_hospital = False
+            if v.status == "AGUARDANDO_DESTINO":
+                v.status = "EM_ANDAMENTO"
+            self.db.update_atendimento_destination(v.atendimento_id, hospital_id, leg["destino"]["nome"],
+                                                   v.geo.route["nome"], v.geo.length)
+            self.emit("DESTINO_HOSPITAL_DEFINIDO",
+                      f"{codigo} seguirá do chamado em {v.geo.route['local_chamado_nome']} para {leg['destino']['nome']}; "
+                      f"rota restante {leg['distancia_total_m']:.0f} m.", "INFO", amb=codigo, atend=v.atendimento_id)
+            self.planner.force_log.add(codigo)
+            return v.geo.route
+
+    def recalculate_route(self, codigo):
+        """Gera uma nova sugestão desde a posição atual até o destino do trecho ativo."""
+        with self.lock:
+            v = self._get_active(codigo)
+            if v.s >= v.geo.length - 1e-6:
+                raise WorldError("A ambulância já chegou ao destino deste trecho.", 409)
+            lat, lon, _, _ = v.geo.position_at(v.s)
+            try:
+                leg = plan_from_current_position(
+                    self, codigo, lat, lon, v.geo.route["destino_id"],
+                    georef=v.geo.route.get("georef", "FICTICIO"),
+                    call_id=v.geo.route.get("local_chamado_id"),
+                )
+            except RoutePlanError as e:
+                raise WorldError(str(e), e.code)
+
+            for stop in v.geo.stops[v.next_idx:]:
+                self.planner.release(v, stop["id"], self.t)
+            self.planner.forget(v)
+            v.geo = v.geo.replace_remaining_leg(leg, v.s, max(self.t - v.t0, 0.0))
+            v.next_idx = sum(1 for stop in v.geo.stops if stop["s"] <= v.s + 1e-6)
+            v.line_luz.clear()
+            v.blocker = None
+            v._was_stopped = False
+            v._stop_info = None
+            self.db.update_atendimento_route(v.atendimento_id, v.geo.route["nome"], v.geo.length)
+            self.planner.force_log.add(codigo)
+            self.emit("ROTA_RECALCULADA",
+                      f"Nova sugestão para {codigo} a partir da posição atual: "
+                      f"{leg['distancia_total_m']:.0f} m até {leg['destino']['nome']}, "
+                      f"considerando os cruzamentos e ciclos cadastrados agora.",
+                      "INFO", amb=codigo, atend=v.atendimento_id)
+            return v.geo.route
+
     # ------------------------------------------------------------- comandos
     def _get_active(self, codigo):
         v = self.vehicles.get(codigo)
@@ -121,6 +203,8 @@ class World:
                 "ambulancia": codigo, "rota_id": route_id, "rota_nome": r["data"]["nome"],
                 "origem_id": r["data"]["origem_id"], "destino_id": r["data"]["destino_id"],
                 "origem_nome": r["data"]["origem"]["nome"], "destino_nome": r["data"]["destino"]["nome"],
+                "local_chamado_id": r["data"].get("local_chamado_id"),
+                "local_chamado_nome": r["data"].get("local_chamado_nome"),
                 "nivel_emergencia": nivel, "cenario": scenario, "origem_dado": origem_dado,
                 "experimento_id": experimento_id, "par_id": par_id, "iniciado_por": iniciado_por,
                 "distancia_total_m": round(r["geo"].length, 1), "fator_simulacao": self.factor,
@@ -214,9 +298,14 @@ class World:
             for ev in self.engine.tick_all(self.t):
                 self._on_engine_event(ev)
             for v in list(self.vehicles.values()):
+                status_antes = v.status
                 was = v._was_stopped
                 for p in v.step(dt, self.t, self._light):
                     self._on_passage(v, p)
+                if v.status == "AGUARDANDO_DESTINO" and status_antes != "AGUARDANDO_DESTINO":
+                    self.emit("CHEGADA_AO_CHAMADO",
+                              f"{v.codigo} chegou ao chamado em {v.geo.route['local_chamado_nome']}; aguardando escolha da UPA ou Santa Casa.",
+                              "ALERTA", amb=v.codigo, atend=v.atendimento_id)
                 if v._was_stopped and not was:
                     v._stop_info = (v.blocker, self.t)
                     self.emit("AMBULANCIA_PAROU", f"{v.codigo} parou diante do sinal fechado em {v.blocker} "
@@ -246,7 +335,7 @@ class World:
                             f"[{para}; {'prioridade' if ev['motivo'] == 'PRIORIDADE' else 'ciclo normal'}].",
                       "INFO", sid=sid, atend=atend)
         elif ev["kind"] == "janela_perdida":
-            # atribui a CADA veículo que pediu prioridade neste cruzamento e cujo prazo (para o verde abrir sem frear)
+            # atribui a CADA veículo que pediu prioridade neste cruzamento e cujo prazo (para abrir até a meia distância)
             # não cabe na troca segura mais rápida possível; um único registro por atendimento e cruzamento
             x = self.engine.x[sid]
             need = x.min_time_until_green(ev["axis"], self.t)
@@ -257,7 +346,7 @@ class World:
                 v.lost_sids.add(sid)
                 self.emit("JANELA_PERDIDA",
                           f"{sid}: janela verde PERDIDA para {v.codigo}: a troca segura leva no mínimo {need:.1f} s e o prazo "
-                          f"para abrir sem a ambulância frear é {max(dl - self.t, 0):.1f} s. O verde não foi forçado.",
+                          f"para abrir antes da meia distância é {max(dl - self.t, 0):.1f} s. O verde não foi forçado.",
                           "ALERTA", sid=sid, amb=v.codigo, atend=v.atendimento_id)
         elif ev["kind"] == "retencao_maxima":
             self.emit("RETENCAO_MAXIMA", f"{sid}: verde mantido até o limite de segurança ({ev['cap']:.0f} s).",
@@ -343,6 +432,10 @@ class World:
         self.planner.forget(v)
         self.vehicles.pop(v.codigo, None)
         self.recent[v.codigo] = (v, dict(fields, atendimento_id=v.atendimento_id), self.t)
+        # Rotas automáticas pertencem apenas ao atendimento ativo. O registro recente
+        # conserva a geometria no próprio veículo para exibição após a conclusão.
+        if v.geo.route["id"].startswith("AUTO-"):
+            self.routes.pop(v.geo.route["id"], None)
         if not self.vehicles and self.rec.origem_dado == "SIMULACAO":
             self.engine_clear_all()
             self.emit("SISTEMA_NORMAL", "Nenhuma ambulância em atendimento: todos os semáforos operam no ciclo normal.",
@@ -368,6 +461,7 @@ class World:
         lat, lon, heading, _ = v.geo.position_at(v.s)
         done, rest = v.geo.split(v.s)
         length = v.geo.length
+        speed_kmh = self.speed_sensor.read_kmh(v)
         dur = (v.t_end if v.t_end is not None else now) - v.t0
         proximos, nxt = [], None
         for stop in v.geo.stops:
@@ -387,14 +481,18 @@ class World:
             proximos.append(row)
             if not passou and nxt is None:
                 nxt = row
-        eta_dest = None if v.paused or finished else round(v.eta_to(length, now) or 0, 1)
+        eta_dest = None if v.paused or finished or v.status == "AGUARDANDO_DESTINO" else round(v.eta_to(length, now) or 0, 1)
         return {
             "codigo": v.codigo, "atendimento_id": v.atendimento_id, "status": v.status, "cenario": v.scenario,
             "nivel": v.nivel, "rota_id": v.geo.route["id"], "rota_nome": v.geo.route["nome"],
             "georef": v.geo.route.get("georef", "FICTICIO"),
             "origem": v.geo.route["origem"]["nome"], "destino": v.geo.route["destino"]["nome"],
-            "lat": lat, "lon": lon, "heading": heading, "pos_m": round(v.s, 1), "v_kmh": round(v.v * 3.6, 1),
-            "v_alvo_kmh": round(v.v_target * 3.6, 0), "dist_total_m": round(length, 1),
+            "local_chamado": v.geo.route.get("local_chamado_nome"),
+            "aguardando_destino": v.status == "AGUARDANDO_DESTINO",
+            "rota_dinamica": v.geo.route if v.geo.route.get("trajeto") else None,
+            "lat": lat, "lon": lon, "heading": heading, "pos_m": round(v.s, 1), "v_kmh": speed_kmh,
+            "velocidade_fonte": self.speed_sensor.source, "velocidade_simulada": self.speed_sensor.simulated,
+            "dist_total_m": round(length, 1),
             "dist_percorrida_m": round(v.s, 1), "dist_restante_m": round(max(length - v.s, 0), 1),
             "tempo_decorrido_s": round(dur, 1), "eta_destino_s": eta_dest,
             "parada_restante_s": round(max(0.0, v.hold_until - now), 1), "pausado": v.paused,

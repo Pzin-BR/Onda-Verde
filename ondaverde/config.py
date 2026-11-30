@@ -52,6 +52,11 @@ COOKIE_SECURE = os.environ.get("ONDA_VERDE_COOKIE_SECURE", "0").lower() in ("1",
 SESSION_HOURS = _f("ONDA_VERDE_SESSION_HOURS", 8)
 ALLOW_DEMO_REMOTE = os.environ.get("ONDA_VERDE_ALLOW_DEMO_REMOTE", "0").lower() in ("1", "true", "yes")
 
+# ---- roteamento viário --------------------------------------------------
+# Serviço compatível com a API HTTP do OSRM. Em produção, configure uma instância própria.
+ROUTING_BASE_URL = os.environ.get("ONDA_VERDE_ROUTING_URL", "https://router.project-osrm.org").rstrip("/")
+ROUTING_TIMEOUT_S = _f("ONDA_VERDE_ROUTING_TIMEOUT_S", 5.0)
+
 # ---- simulação -----------------------------------------------------------
 STEP_S = 0.1                 # passo da simulação (s de tempo simulado)
 TICK_REAL_S = 0.1            # período do laço em tempo real (s)
@@ -71,9 +76,8 @@ STOPPED_MPS = 0.3            # abaixo disto o veículo é considerado parado
 
 # ---- onda verde ----------------------------------------------------------
 WAVE_HORIZON_S = 90.0        # só coordena cruzamentos cujo ETA seja menor que isto
+WAVE_PREPARE_FRACTION = 0.5  # abre o verde até a ambulância alcançar metade da distância restante
 MIN_SPEED_MPS = 1.0          # piso de velocidade no cálculo do ETA
-TOL_BEFORE_BASE_S = 2.0      # antecedência mínima do verde antes do ETA
-BRAKE_LEAD_MARGIN_S = 1.0    # folga somada ao tempo de decisão de frear (v / 2a) ao calcular a antecedência
 TOL_AFTER_BASE_S = 3.0       # e mantido X s depois
 TOL_GROWTH = 0.08            # incerteza do ETA cresce com a distância
 ETA_HORIZON_S = 10.0         # antecedência usada na avaliação do erro do ETA

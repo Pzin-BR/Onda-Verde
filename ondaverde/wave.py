@@ -129,17 +129,20 @@ class WavePlanner:
                     if eta > C.WAVE_HORIZON_S:
                         break
                     continue
-                # O verde precisa estar aberto ANTES de o motorista ter de decidir frear: o ponto de decisão fica a
-                # v/(2·a_conforto) segundos da faixa (≈ 2,8 s a 60 km/h; 3,7 s a 80 km/h). Por isso a antecedência
-                # cresce com a velocidade (mais uma margem) e, como a previsão é mais incerta quanto mais longe, com o ETA.
-                v_dec = max(v.v, v.v_target)
-                tb = max(C.TOL_BEFORE_BASE_S, v_dec / (2 * C.COMFORT_DECEL_MPS2) + C.BRAKE_LEAD_MARGIN_S) + C.TOL_GROWTH * eta
+                # Antecipar a abertura até o ponto médio da distância restante dá tempo para o tráfego à frente
+                # escoar antes da chegada da ambulância. O ETA até esse ponto considera a cinemática atual.
+                half_distance_s = v.s + max(stop["s"] - v.s, 0.0) * C.WAVE_PREPARE_FRACTION
+                eta_half = v.eta_to(half_distance_s, now)
+                if eta_half is None:
+                    continue
                 ta = C.TOL_AFTER_BASE_S + C.TOL_GROWTH * eta
-                # prazo: instante limite para o verde abrir sem a ambulância precisar frear (ponto de decisão do motorista)
-                deadline = now + eta - v_dec / (2 * C.COMFORT_DECEL_MPS2)
+                # O deadline exige o verde aberto até o ponto médio do trajeto. O motor ainda pode
+                # recusar a troca se amarelo, entrelinha ou verde mínimo tornarem isso inseguro.
+                w_start = now + eta_half
+                deadline = w_start
                 self.deadline[(v.codigo, stop["id"])] = deadline
                 requests.setdefault(stop["id"], []).append(Request(
-                    v.codigo, stop["id"], AXIS_FROM_NAME[stop["via"]], now + eta - tb, now + eta + ta, eta,
+                    v.codigo, stop["id"], AXIS_FROM_NAME[stop["via"]], w_start, now + eta + ta, eta,
                     C.EMERGENCY_LEVELS.get(v.nivel, 1), v.requested_at, deadline))
         for sid, x in w.engine.x.items():
             self._resolve(sid, x, requests.get(sid, []), now)

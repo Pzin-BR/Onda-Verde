@@ -51,6 +51,12 @@ O snapshot é compartilhado entre clientes enquanto `World.version` não muda.
 - Ao iniciar: atendimentos e experimentos que ficaram em andamento (queda do servidor) viram `INTERROMPIDO`/`FALHOU`. **Nada é
   apagado por padrão**; a retenção do ciclo ocioso é opcional (`ONDA_VERDE_RETENTION_DAYS`). Migrações só acrescentam colunas.
 - Excluir ambulância/rota com histórico apenas as **inativa**, preservando a integridade do histórico.
+- No atendimento ao vivo, `RoutePlanner` escolhe cruzamentos candidatos usando os nomes de vias e suas coordenadas; o OSRM
+  retorna a geometria completa pelas ruas do OpenStreetMap entre cada ponto. Essa geometria guia tanto a linha no mapa quanto
+  a posição simulada do veículo. As rotas persistidas continuam disponíveis como referências/entradas de experimento, mas
+  não limitam a sugestão do atendimento. Durante qualquer trecho ativo, a central ou o painel da ambulância pode recalcular a
+  sugestão desde a posição atual. O roteador recebe coordenadas dos pontos e não fornece trânsito ao vivo; incidentes e
+  bloqueios ainda precisam ser informados pela equipe. Configure `ONDA_VERDE_ROUTING_URL` para usar OSRM próprio.
 
 ## Eventos (central de monitoramento)
 
@@ -64,8 +70,10 @@ falta de distância de frenagem e falhas do laço de simulação). A central exi
 
 ## Dados reais × fictícios
 
-`semaforos.georef` e `locais.georef` ∈ {`FICTICIO` (padrão), `REAL`}. Uma rota é `REAL` somente se origem, destino e todos os
-cruzamentos são `REAL`. O mapa, os selos e as dicas exibem a proveniência; bancos antigos são migrados como `FICTICIO`.
+`semaforos.georef` e `locais.georef` ∈ {`FICTICIO` (padrão), `APROXIMADO`, `REAL`}. `APROXIMADO` identifica coordenadas
+derivadas de referências públicas, sem conferência precisa do ponto. Uma rota é `REAL` somente se origem, destino e todos
+os cruzamentos são `REAL`; caso inclua coordenadas aproximadas, fica marcada `APROXIMADO`. O mapa, os selos e as dicas
+exibem a proveniência; bancos antigos são migrados sem alterar cadastros personalizados.
 
 ## Segurança e permissões
 

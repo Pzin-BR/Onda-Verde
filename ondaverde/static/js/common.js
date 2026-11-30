@@ -27,14 +27,15 @@ const OV = (() => {
   const atNum = id => "AT-" + String(id).padStart(5, "0");
   const LIGHT_PT = { VERDE: "Verde", AMARELO: "Amarelo", VERMELHO: "Vermelho" };
   const CEN = { COM_ONDA_VERDE: "COM onda verde", SEM_ONDA_VERDE: "SEM onda verde" };
-  const STATUS = { EM_ANDAMENTO: "Em andamento", PAUSADO: "Pausado", CONCLUIDO: "Concluído", INTERROMPIDO: "Interrompido" };
+  const STATUS = { EM_ANDAMENTO: "Em andamento", PAUSADO: "Pausado", AGUARDANDO_DESTINO: "Aguardando hospital", CONCLUIDO: "Concluído", INTERROMPIDO: "Interrompido" };
   const FASE = { P_GREEN: "Verde principal", P_YELLOW: "Amarelo principal", CLEAR1: "Todos vermelhos", T_GREEN: "Verde transversal", T_YELLOW: "Amarelo transversal", CLEAR2: "Todos vermelhos" };
   const EVT = {
     SISTEMA_INICIADO: "Sistema iniciado", SISTEMA_EMERGENCIA: "Modo emergência", SISTEMA_NORMAL: "Sistema normal",
     AMBULANCIA_CADASTRADA: "Ambulância cadastrada", AMBULANCIA_EDITADA: "Ambulância editada", AMBULANCIA_EXCLUIDA: "Ambulância excluída",
     ATENDIMENTO_INICIADO: "Atendimento iniciado", DESLOCAMENTO_INICIADO: "Deslocamento iniciado", DESLOCAMENTO_PAUSADO: "Deslocamento pausado",
     DESLOCAMENTO_RETOMADO: "Deslocamento retomado", VELOCIDADE_ALTERADA: "Velocidade alterada", PARADA_SIMULADA: "Parada simulada",
-    ETA_RECALCULADO: "ETA recalculado", PRIORIDADE_CONCEDIDA: "Prioridade concedida", PRIORIDADE_RECUSADA: "Prioridade recusada",
+    ETA_RECALCULADO: "ETA recalculado", ROTA_RECALCULADA: "Sugestão de rota atualizada",
+    PRIORIDADE_CONCEDIDA: "Prioridade concedida", PRIORIDADE_RECUSADA: "Prioridade recusada",
     SEMAFORO_VERDE: "Semáforo → verde", SEMAFORO_AMARELO: "Semáforo → amarelo", SEMAFORO_VERMELHO: "Semáforo → vermelho",
     PASSAGEM: "Passagem", JANELA_PERDIDA: "Janela perdida", PRIORIDADE_ENCERRADA: "Prioridade encerrada",
     ATENDIMENTO_CONCLUIDO: "Atendimento concluído", ATENDIMENTO_ENCERRADO: "Atendimento encerrado", RETENCAO_MAXIMA: "Retenção máxima",
@@ -42,17 +43,25 @@ const OV = (() => {
     AMBULANCIA_PAROU: "Ambulância parou no sinal", AMBULANCIA_RETOMOU: "Ambulância retomou", POSICAO_ATUALIZADA: "Posição atualizada",
   };
 
-  // ---------- proveniência da localização (real x fictícia)
-  const georefTag = x => x && x.georef === "REAL" ? '<span class="georef r" title="Posição conferida no mapa pelo administrador">REAL</span>' : '<span class="georef f" title="Posição fictícia de demonstração: não corresponde necessariamente a uma rua real">FICTÍCIO</span>';
+  // ---------- proveniência da localização
+  const georefTag = x => x && x.georef === "REAL" ? '<span class="georef r" title="Posição conferida no mapa">REAL</span>' :
+    x && x.georef === "APROXIMADO" ? '<span class="georef a" title="Coordenada aproximada a partir de referências públicas">APROXIMADO</span>' :
+    '<span class="georef f" title="Posição fictícia de demonstração">FICTÍCIO</span>';
   function geoNote(rotas) {
     const pts = []; rotas.forEach(r => { pts.push(r.origem, r.destino, ...r.paradas); });
     const uniq = new Map(); pts.forEach(p => uniq.set((p.id || p.semaforo_id) + ":" + p.lat, p)); const all = [...uniq.values()];
     const real = all.filter(p => p.georef === "REAL").length;
+    const approx = all.filter(p => p.georef === "APROXIMADO").length;
+    const fict = all.length - real - approx;
     if (!all.length) return { txt: "", real: false };
+    if (approx) return { txt: `${approx} ponto(s) com coordenadas aproximadas; ${fict} fictício(s)${real ? ` e ${real} conferido(s)` : ""}. O traçado e o movimento são simulados.`, real: false };
     if (!real) return { txt: "Rede de DEMONSTRAÇÃO: posições e rotas SIMULADAS — não representam ruas reais. O movimento é calculado pelo simulador.", real: false };
     if (real === all.length) return { txt: "Posições conferidas no mapa pelo administrador. O movimento e os semáforos continuam SIMULADOS (sem GPS).", real: true };
     return { txt: `${real} de ${all.length} pontos com posição real conferida; os demais são FICTÍCIOS. Movimento simulado (sem GPS).`, real: false };
   }
+  const tileLayer = () => L.tileLayer("https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png?key=cb1_5ihy_1_782b7536e4f72f98ab4a61da", {
+    maxZoom: 19, attribution: "&copy; OpenStreetMap contributors &copy; CARTO",
+  });
   // seleção de uma posição clicando no mapa (referência visual: OpenStreetMap; sem internet, mostra só a grade)
   function pickOnMap(lat, lon) {
     return new Promise(res => {
@@ -61,7 +70,7 @@ const OV = (() => {
         { label: "Cancelar", fn: () => { done = true; res(null); } },
         { label: "Usar esta posição", cls: "primary", fn: () => { if (!sel) { toast("Clique no mapa para escolher.", "warn"); return false; } done = true; res(sel); } }] });
       const map = L.map(m.body.querySelector("#pickMap")).setView([lat || -31.3305, lon || -54.1105], 16);
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" }).addTo(map);
+      tileLayer().addTo(map);
       let mk = null; if (lat && lon) { mk = L.marker([lat, lon]).addTo(map); }
       map.on("click", e => { sel = { lat: +e.latlng.lat.toFixed(6), lon: +e.latlng.lng.toFixed(6) }; if (mk) mk.setLatLng(e.latlng); else mk = L.marker(e.latlng).addTo(map); m.body.querySelector("#pickTxt").textContent = `Escolhido: ${sel.lat}, ${sel.lon}`; });
       setTimeout(() => map.invalidateSize(), 150);
@@ -160,14 +169,14 @@ const OV = (() => {
     constructor(el, { center = [-31.3305, -54.1105], zoom = 15, followLayer = true } = {}) {
       this.box = el.parentElement; this.note = document.createElement("div"); this.note.className = "map-note"; this.box.appendChild(this.note); this.sem = {}; this.amb = {}; this.routeLayers = {}; this.net = {};
       this.map = L.map(el, { zoomControl: true, attributionControl: true }).setView(center, zoom);
-      this.tiles = L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "&copy; OpenStreetMap" });
+      this.tiles = tileLayer();
       this.ok = 0; this.bad = 0; this.offline = false;
       this.tiles.on("tileload", () => { this.ok++; });
       this.tiles.on("tileerror", () => { this.bad++; if (!this.ok && this.bad >= 3) this.goOffline(); });
       this.tiles.addTo(this.map);
       setTimeout(() => { if (!this.ok) this.goOffline(); }, 6000);
       this.roads = L.layerGroup().addTo(this.map);
-      this.routes = L.layerGroup().addTo(this.map); this.focus = L.layerGroup().addTo(this.map);
+      this.routes = L.layerGroup().addTo(this.map); this.preview = L.layerGroup().addTo(this.map); this.focus = L.layerGroup().addTo(this.map);
       this.semLayer = L.layerGroup().addTo(this.map); this.ambLayer = L.layerGroup().addTo(this.map);
       setTimeout(() => this.map.invalidateSize(), 200);
     }
@@ -176,15 +185,17 @@ const OV = (() => {
       this.roads.clearLayers(); if (!this.offline) return;
       Object.values(this.net).forEach(r => L.polyline(this.poly(r), { color: "#c4d2c9", weight: 12, lineCap: "round", opacity: .9 }).addTo(this.roads));
     }
-    poly(r) { return [[r.origem.lat, r.origem.lon], ...r.paradas.map(p => [p.lat, p.lon]), [r.destino.lat, r.destino.lon]]; }
+    poly(r) { return r.trajeto ? r.trajeto.map(p => [p.lat, p.lon]) : [[r.origem.lat, r.origem.lon], ...r.paradas.map(p => [p.lat, p.lon]), [r.destino.lat, r.destino.lon]]; }
     setNetwork(rotas) {
       this.net = {}; rotas.forEach(r => this.net[r.id] = r); this.routes.clearLayers(); this.drawRoads();
       const gn = geoNote(rotas); this.note.textContent = gn.txt; this.note.classList.toggle("real", gn.real); this.note.style.display = gn.txt ? "" : "none";
       const all = [];
       rotas.forEach(r => {
         const pl = this.poly(r); all.push(...pl);
-        L.polyline(pl, { color: "#6b7a72", weight: 3, dashArray: "6 7", opacity: .8 }).bindTooltip(`${esc(r.nome)} · ${dist(r.distancia_total_m)} · rota SIMULADA (${r.georef === "REAL" ? "pontos reais" : "traçado fictício"})`, { sticky: true }).addTo(this.routes);
+        const refLabel = r.georef === "REAL" ? "pontos reais" : r.georef === "APROXIMADO" ? "pontos aproximados" : "pontos fictícios";
+        L.polyline(pl, { color: "#6b7a72", weight: 3, dashArray: "6 7", opacity: .8 }).bindTooltip(`${esc(r.nome)} · ${dist(r.distancia_total_m)} · rota SIMULADA (${refLabel})`, { sticky: true }).addTo(this.routes);
         [[r.origem, "#2563eb"], [r.destino, "#7c3aed"]].forEach(([l, c]) => L.circleMarker([l.lat, l.lon], { radius: 7, color: "#fff", weight: 2, fillColor: c, fillOpacity: 1 }).bindTooltip(l.nome).addTo(this.routes));
+        (r.trajeto || []).filter(p => p.kind === "chamado").forEach(p => L.circleMarker([p.lat, p.lon], { radius: 8, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 1 }).bindTooltip(`Chamado: ${esc(p.nome)}`).addTo(this.routes));
       });
       if (all.length && !this._fit) { this._fit = true; this.map.fitBounds(L.latLngBounds(all).pad(.15)); }
     }
@@ -197,7 +208,8 @@ const OV = (() => {
           m.bindTooltip("", { direction: "top", offset: [0, -14] });
         }
         if (m._html !== html) { m._html = html; m.setIcon(L.divIcon({ html, className: "", iconSize: [30, 30], iconAnchor: [15, 15] })); }
-        m.setTooltipContent(`<b>${esc(s.id)}</b> · ${esc(FASE[s.fase])}<br>Principal (${esc(s.via_principal)}): ${LIGHT_PT[s.luz_principal]}<br>Transversal (${esc(s.via_transversal)}): ${LIGHT_PT[s.luz_transversal]}<br>Próx. mudança: ${num(s.proxima_mudanca_s, 0)} s<br>Posição: ${s.georef === "REAL" ? "real (conferida)" : "fictícia (demonstração)"}${s.ambulancia_prioridade ? "<br>Prioridade: " + esc(s.ambulancia_prioridade) : ""}`);
+        const posLabel = s.georef === "REAL" ? "real (conferida)" : s.georef === "APROXIMADO" ? "aproximada" : "fictícia (demonstração)";
+        m.setTooltipContent(`<b>${esc(s.nome || s.id)}</b> · ${esc(FASE[s.fase])}<br>Principal (${esc(s.via_principal)}): ${LIGHT_PT[s.luz_principal]}<br>Transversal (${esc(s.via_transversal)}): ${LIGHT_PT[s.luz_transversal]}<br>Próx. mudança: ${num(s.proxima_mudanca_s, 0)} s<br>Posição: ${posLabel}${s.ambulancia_prioridade ? "<br>Prioridade: " + esc(s.ambulancia_prioridade) : ""}`);
       });
       Object.keys(this.sem).forEach(id => { if (!list.find(s => s.id === id)) { this.semLayer.removeLayer(this.sem[id]); delete this.sem[id]; } });
     }
@@ -215,11 +227,20 @@ const OV = (() => {
         if (!m) m = this.amb[a.codigo] = L.marker([a.lat, a.lon], { icon: L.divIcon({ html, className: "amb-marker", iconSize: [34, 34], iconAnchor: [17, 17] }), zIndexOffset: 1000 }).addTo(this.ambLayer);
         if (m._cls !== cls) { m._cls = cls; m.setIcon(L.divIcon({ html, className: "amb-marker", iconSize: [34, 34], iconAnchor: [17, 17] })); }
         m.setLatLng([a.lat, a.lon]);
-        m.bindTooltip(`${esc(a.codigo)} · ${num(a.v_kmh, 0)} km/h · ${esc(STATUS[a.status])}`);
+        m.bindTooltip(`${esc(a.codigo)} · ${num(a.v_kmh, 0)} km/h (sensor simulado) · ${esc(STATUS[a.status])}`);
       });
       Object.keys(this.amb).forEach(c => { if (!seen.has(c)) { this.ambLayer.removeLayer(this.amb[c]); delete this.amb[c]; } });
     }
-    fitRoute(r) { if (r) this.map.fitBounds(L.latLngBounds(this.poly(r)).pad(.2)); }
+    fitRoute(r) {
+      if (!r) return;
+      const pts = this.poly(r);
+      if (r.trajeto) {
+        this.preview.clearLayers();
+        L.polyline(pts, { color: "#f59e0b", weight: 6, opacity: .95 }).addTo(this.preview);
+        r.trajeto.filter(p => p.kind === "chamado").forEach(p => L.circleMarker([p.lat, p.lon], { radius: 9, color: "#fff", weight: 2, fillColor: "#f97316", fillOpacity: 1 }).bindTooltip(`Chamado: ${esc(p.nome)}`).addTo(this.preview));
+      }
+      this.map.fitBounds(L.latLngBounds(pts).pad(.2));
+    }
   }
   return { views: {}, evHTML, georefTag, geoNote, pickOnMap, esc, $, $$, api, get, post, put, del, num, dist, dur, secs, pct, atNum, LIGHT_PT, CEN, STATUS, FASE, EVT, icon, ambSVG, tl, toast, modal, confirmBox, connect, OVMap, LC };
 })();

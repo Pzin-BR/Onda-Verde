@@ -48,7 +48,7 @@
   const R = { tab: "cruz", sems: [] };
   OV.views.rotas = {
     async mount(root) {
-      root.innerHTML = head("Rotas e semáforos", "Cruzamentos, tempos das fases, locais e rotas com a distância entre cruzamentos.") +
+      root.innerHTML = head("Rotas e semáforos", "As rotas cadastradas servem como referência para experimentos; a sugestão do atendimento é calculada pelas vias dos semáforos atuais.") +
         `<div class="tabs" id="rtabs"><button data-t="cruz">Cruzamentos</button><button data-t="rotas">Rotas</button><button data-t="locais">Locais</button></div><section class="card" id="rbox"></section>`;
       $("#rtabs").onclick = e => { const b = e.target.closest("button"); if (b) { R.tab = b.dataset.t; this.refresh(); } };
       await this.refresh();
@@ -75,7 +75,7 @@
     const e = !!s, T = [["verde_principal_s", "Verde principal (s)", 25], ["verde_transversal_s", "Verde transversal (s)", 18], ["amarelo_s", "Amarelo (s)", 3], ["entrelinha_s", "Entrelinha / todos vermelhos (s)", 2], ["verde_minimo_s", "Verde mínimo (s)", 8], ["retencao_max_s", "Retenção máxima (s)", 45], ["deslocamento_s", "Deslocamento do ciclo (s)", 0]];
     const mm = modal(e ? `Editar ${s.id}` : "Novo cruzamento", `<div class="form-grid">${field("sNome", "Nome", s?.nome || "", 'maxlength="40"')}${field("sLat", "Latitude", s?.lat ?? "-31.3300", 'type="number" step="0.00001"')}${field("sLon", "Longitude", s?.lon ?? "-54.1100", 'type="number" step="0.00001"')}
       ${field("sVp", "Via principal", s?.via_principal || "", 'maxlength="60"')}${field("sVt", "Via transversal", s?.via_transversal || "", 'maxlength="60"')}</div>
-      <div class="form-grid" style="margin-top:12px"><div class="field"><label for="sGeo">Origem da localização</label><select id="sGeo"><option value="FICTICIO" ${s?.georef !== "REAL" ? "selected" : ""}>Fictícia (demonstração)</option><option value="REAL" ${s?.georef === "REAL" ? "selected" : ""}>Real — conferida no mapa</option></select></div><div class="field" style="justify-content:flex-end"><button class="btn" type="button" id="sPick">Escolher no mapa</button></div></div>
+      <div class="form-grid" style="margin-top:12px"><div class="field"><label for="sGeo">Origem da localização</label><select id="sGeo"><option value="FICTICIO" ${!s || s.georef === "FICTICIO" ? "selected" : ""}>Fictícia (demonstração)</option><option value="APROXIMADO" ${s?.georef === "APROXIMADO" ? "selected" : ""}>Aproximada — referência pública</option><option value="REAL" ${s?.georef === "REAL" ? "selected" : ""}>Real — conferida no mapa</option></select></div><div class="field" style="justify-content:flex-end"><button class="btn" type="button" id="sPick">Escolher no mapa</button></div></div>
       <p class="muted" style="font-size:12.5px;margin:6px 0 0">Marque “Real” somente depois de conferir, no mapa, que o ponto está sobre o cruzamento verdadeiro.</p><h3 style="margin:14px 0 8px">Tempos das fases</h3>
       <div class="form-grid">${T.map(([k, l, d]) => field("t_" + k, l, s ? s[k] : d, 'type="number" step="0.5" min="0"')).join("")}</div>
       <p class="muted" style="font-size:12.5px">Regras: amarelo 2–6 s; entrelinha 1–5 s; verde mínimo ≥ 4 s e ≤ verdes normais; retenção máxima ≥ verdes normais.</p>`, { wide: true, actions: [{ label: "Cancelar" }, { label: "Salvar", cls: "primary", fn: async () => {
@@ -85,13 +85,13 @@
   }
   function tabLocais() {
     const L = A().locais;
-    $("#rbox").innerHTML = `<header><h2>${icon("flag")} Locais (origens e destinos)</h2><button class="btn primary" id="n">${icon("plus", 16)} Novo local</button></header>
+    $("#rbox").innerHTML = `<header><h2>${icon("flag")} Locais (base, chamados e hospitais)</h2><button class="btn primary" id="n">${icon("plus", 16)} Novo local</button></header>
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Nome</th><th>Tipo</th><th>Posição</th><th></th></tr></thead><tbody>${L.map(l => `<tr><td><b>${esc(l.id)}</b>${demoTag(l)}</td><td>${esc(l.nome)}</td><td>${esc(l.tipo)}</td><td class="mono" style="font-size:12px">${num(l.lat, 5)}, ${num(l.lon, 5)}</td>
         <td class="nowrap"><button class="btn sm" data-e="${esc(l.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(l.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>`;
     const f = l => { const mm = modal(l ? `Editar ${l.id}` : "Novo local", `<div class="form-grid">${field("lId", "Identificador", l?.id, l ? "disabled" : 'maxlength="20"')}${field("lNome", "Nome", l?.nome)}
       <div class="field"><label>Tipo</label><select id="lTipo">${["BASE", "HOSPITAL", "OCORRENCIA", "PONTO"].map(t => `<option ${l?.tipo === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       ${field("lLat", "Latitude", l?.lat ?? "-31.33", 'type="number" step="0.00001"')}${field("lLon", "Longitude", l?.lon ?? "-54.11", 'type="number" step="0.00001"')}
-      <div class="field"><label for="lGeo">Origem da localização</label><select id="lGeo"><option value="FICTICIO" ${l?.georef !== "REAL" ? "selected" : ""}>Fictícia (demonstração)</option><option value="REAL" ${l?.georef === "REAL" ? "selected" : ""}>Real — conferida no mapa</option></select></div>
+      <div class="field"><label for="lGeo">Origem da localização</label><select id="lGeo"><option value="FICTICIO" ${!l || l.georef === "FICTICIO" ? "selected" : ""}>Fictícia (demonstração)</option><option value="APROXIMADO" ${l?.georef === "APROXIMADO" ? "selected" : ""}>Aproximada — referência pública</option><option value="REAL" ${l?.georef === "REAL" ? "selected" : ""}>Real — conferida no mapa</option></select></div>
       <div class="field" style="justify-content:flex-end"><button class="btn" type="button" id="lPick">Escolher no mapa</button></div></div>`,
       { actions: [{ label: "Cancelar" }, { label: "Salvar", cls: "primary", fn: async () => { const b = { id: V("lId"), nome: V("lNome"), tipo: V("lTipo"), lat: +V("lLat"), lon: +V("lLon"), georef: V("lGeo") }; if (l) await put("/api/locais/" + l.id, b); else await post("/api/locais", b); toast("Local salvo."); reload(); } }] });
       $("#lPick", mm.el).onclick = async () => { const r = await OV.pickOnMap(+V("lLat"), +V("lLon")); if (r) { $("#lLat").value = r.lat; $("#lLon").value = r.lon; } }; };

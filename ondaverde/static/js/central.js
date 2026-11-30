@@ -2,7 +2,7 @@
 "use strict";
 (() => {
   const { $, $$, esc, num, dist, dur, secs, icon, tl, toast, modal, confirmBox, get, post } = OV;
-  const APP = { me: null, snap: null, rotas: [], locais: [], ambs: [], events: [], view: null, viewName: null };
+  const APP = { me: null, snap: null, rotas: [], locais: [], ambs: [], sems: [], events: [], view: null, viewName: null };
   OV.APP = APP;
 
   const evHTML = OV.evHTML;
@@ -34,7 +34,7 @@
     window.scrollTo(0, 0);
   }
   async function loadRefs() {
-    [APP.rotas, APP.locais, APP.ambs] = await Promise.all([get("/api/rotas"), get("/api/locais"), get("/api/ambulancias")]);
+    [APP.rotas, APP.locais, APP.ambs, APP.sems] = await Promise.all([get("/api/rotas"), get("/api/locais"), get("/api/ambulancias"), get("/api/semaforos")]);
   }
   OV.reloadRefs = loadRefs;
 
@@ -78,7 +78,7 @@
   }
 
   // ================================================================ TELA CENTRAL
-  const C = { map: null, sel: null, cards: {}, lastKey: {}, filters: {}, evList: [], hideCycle: false, selRotaId: null };
+  const C = { map: null, sel: null, cards: {}, lastKey: {}, filters: {}, evList: [], hideCycle: false, previewRoute: null, routeFocusKey: "" };
   OV.views.central = {
     async mount(root) {
       C.cards = {}; C.lastKey = {}; C.sel = null; C.evList = []; C.hideCycle = false; C.filters = {};
@@ -89,17 +89,14 @@
       <div class="grid central">
         <section class="card"><header><h2>${icon("map")} Mapa da rede</h2><span class="chip" id="mapinfo">carregando…</span></header>
           <div class="mapbox"><div class="map tall" id="map"></div><div class="map-badge">Sem internet: mapa esquemático (simulação segue funcionando)</div>
-          <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#6b7a72;opacity:.6"></i>Rotas disponíveis</div></div></div></section>
+          <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#6b7a72;opacity:.6"></i>Sugestão do atendimento</div></div></div></section>
         <div class="side-stack">
           <section class="card" id="newAt"><header><h2>${icon("bolt")} Novo atendimento</h2></header>
             <div class="form-grid" style="grid-template-columns:1fr 1fr">
               <div class="field" style="grid-column:1/-1"><label for="fAmb">Ambulância</label><select id="fAmb"></select></div>
-              <div class="field"><label for="fOri">Origem</label><select id="fOri"></select></div>
-              <div class="field"><label for="fDes">Destino</label><select id="fDes"></select></div>
-              <div class="field" style="grid-column:1/-1"><label for="fRota">Rota identificada</label><select id="fRota"></select></div>
+              <div class="field" style="grid-column:1/-1"><label for="fCall">Local do chamado</label><select id="fCall"></select></div>
               <div class="field"><label for="fNivel">Emergência</label><select id="fNivel"><option value="CRITICA">Crítica</option><option value="ALTA" selected>Alta</option><option value="MEDIA">Média</option></select></div>
               <div class="field"><label for="fCen">Cenário</label><select id="fCen"><option value="COM_ONDA_VERDE">COM onda verde</option><option value="SEM_ONDA_VERDE">SEM onda verde</option></select></div>
-              <div class="field"><label for="fVel">Velocidade-alvo (km/h)</label><input id="fVel" type="number" min="10" max="90" value="60"></div>
               <div class="field" style="justify-content:flex-end"><label class="row" style="font-size:13px;color:var(--ink)"><input type="checkbox" id="fPaused" style="width:auto"> Iniciar pausado</label></div>
             </div>
             <div id="rotaInfo" class="muted" style="margin:10px 0;font-size:13px"></div>
@@ -120,7 +117,7 @@
         <div class="ev-list" id="evList" aria-live="polite"></div></section>`;
       // mapa
       C.map = new OV.OVMap($("#map"));
-      C.map.setNetwork(APP.rotas); $("#mapinfo").textContent = `${APP.rotas.length} rota(s) · ${APP.locais.length} locais`;
+      C.map.setNetwork([]); $("#mapinfo").textContent = `${APP.sems.length} cruzamento(s) · sugestões calculadas sob demanda`;
       // fator
       $("#fator").innerHTML = [0.5, 1, 2, 5, 10].map(f => `<button data-f="${f}">${f}x</button>`).join("");
       $("#fator").onclick = async e => { const b = e.target.closest("button"); if (!b) return; try { await post("/api/simulacao/fator", { fator: +b.dataset.f }); } catch (x) { toast(x.message, "err"); } };
@@ -147,31 +144,34 @@
 
   // ---- formulário de novo atendimento
   function setupForm() {
-    const oris = [...new Map(APP.rotas.map(r => [r.origem_id, r.origem])).values()];
-    $("#fOri").innerHTML = oris.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join("");
-    const refreshDes = () => {
-      const des = [...new Map(APP.rotas.filter(r => r.origem_id === $("#fOri").value).map(r => [r.destino_id, r.destino])).values()];
-      $("#fDes").innerHTML = des.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join(""); refreshRotas();
+    const calls = APP.locais.filter(l => l.tipo !== "BASE");
+    $("#fCall").innerHTML = calls.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join("") || `<option value="">Cadastre um local para chamados</option>`;
+    let previewSeq = 0;
+    const showRota = async () => {
+      const info = $("#rotaInfo"), seq = ++previewSeq;
+      const call = $("#fCall").value;
+      C.previewRoute = null; $("#btnStart").disabled = true;
+      if (!call) { info.textContent = "Cadastre um local para o chamado."; return; }
+      info.textContent = "Calculando uma sugestão com os cruzamentos e ciclos atuais…";
+      try {
+        const route = await get(`/api/rotas/automatica?local_chamado=${encodeURIComponent(call)}`);
+        if (seq !== previewSeq) return;
+        C.previewRoute = route;
+        info.innerHTML = `Sugestão: Base → chamado em ${esc(route.local_chamado_nome)} · ${dist(route.distancia_total_m)} · ETA estimado ${dur(route.tempo_estimado_s)}<br>Semáforos: ` +
+          route.paradas.map(p => `<span class="chip ${p.via === "PRINCIPAL" ? "green" : "amber"}">${esc(p.semaforo_id)}</span>`).join(" ");
+        C.map && C.map.fitRoute(route); $("#btnStart").disabled = false;
+      } catch (e) {
+        if (seq === previewSeq) info.textContent = e.message;
+      }
     };
-    const refreshRotas = () => {
-      const rs = APP.rotas.filter(r => r.origem_id === $("#fOri").value && r.destino_id === $("#fDes").value).sort((a, b) => a.distancia_total_m - b.distancia_total_m);
-      $("#fRota").innerHTML = rs.map((r, i) => `<option value="${esc(r.id)}">${esc(r.nome)} — ${dist(r.distancia_total_m)}${i === 0 ? " (mais curta)" : ""}</option>`).join("") || `<option value="">Nenhuma rota cadastrada</option>`;
-      showRota();
-    };
-    const showRota = () => {
-      const r = APP.rotas.find(x => x.id === $("#fRota").value); const info = $("#rotaInfo");
-      if (!r) { info.textContent = "Não há rota cadastrada entre esta origem e destino."; return; }
-      info.innerHTML = `Semáforos no caminho (${r.paradas.length}): ` + r.paradas.map(p => `<span class="chip ${p.via === "PRINCIPAL" ? "green" : "amber"}" title="chega pela via ${p.via.toLowerCase()}">${esc(p.semaforo_id)}</span>`).join(" ") + ` · ${dist(r.distancia_total_m)}`;
-      C.map && C.map.fitRoute(r);
-    };
-    $("#fOri").onchange = refreshDes; $("#fDes").onchange = refreshRotas; $("#fRota").onchange = showRota; refreshDes();
+    $("#fCall").onchange = showRota; showRota();
     $("#btnStart").onclick = async () => {
       const b = $("#btnStart"); b.disabled = true;
       try {
-        const r = await post("/api/atendimentos", { ambulancia: $("#fAmb").value, rota_id: $("#fRota").value || undefined, origem_id: $("#fOri").value, destino_id: $("#fDes").value,
-          nivel: $("#fNivel").value, cenario: $("#fCen").value, velocidade_kmh: +$("#fVel").value, iniciar_pausado: $("#fPaused").checked });
-        toast(`Atendimento ${OV.atNum(r.id)} iniciado.`); C.sel = $("#fAmb").value;
-      } catch (e) { toast(e.message, "err"); } finally { b.disabled = false; }
+        const r = await post("/api/atendimentos", { ambulancia: $("#fAmb").value, local_chamado_id: $("#fCall").value,
+          nivel: $("#fNivel").value, cenario: $("#fCen").value, iniciar_pausado: $("#fPaused").checked });
+        toast(`Atendimento ${OV.atNum(r.id)} iniciado · ${r.rota_nome} (${dist(r.distancia_total_m)}).`); C.sel = $("#fAmb").value;
+      } catch (e) { toast(e.message, "err"); } finally { b.disabled = !C.previewRoute; }
     };
   }
   function refreshFormState(live) {
@@ -180,7 +180,7 @@
     if (C.lastKey.amb === key) return; C.lastKey.amb = key; const cur = sel.value;
     sel.innerHTML = APP.ambs.map(a => `<option value="${esc(a.codigo)}" ${busy.has(a.codigo) ? "disabled" : ""}>${esc(a.codigo)} — ${esc(a.nome || "")}${busy.has(a.codigo) ? " (em atendimento)" : ""}</option>`).join("") || `<option value="">Cadastre uma ambulância</option>`;
     if (cur && !busy.has(cur) && APP.ambs.some(a => a.codigo === cur)) sel.value = cur;
-    $("#btnStart").disabled = !APP.ambs.length;
+    $("#btnStart").disabled = !APP.ambs.length || !C.previewRoute;
   }
 
   // ---- atendimentos ativos (cartões persistentes: não recriam os controles a cada atualização)
@@ -193,35 +193,39 @@
       if (!el) {
         el = C.cards[a.codigo] = document.createElement("div"); el.className = "atend"; el.dataset.amb = a.codigo;
         el.innerHTML = `<div class="head"><div><b>${esc(a.codigo)}</b> <span class="muted">${OV.atNum(a.atendimento_id)}</span></div><div class="row" style="gap:6px"><span class="chip" data-f="status"></span><span class="chip" data-f="cen"></span></div></div>
-          <div class="muted" style="font-size:12.5px">${esc(a.origem)} → ${esc(a.destino)} · ${esc(a.rota_nome)}</div>
-          <div class="mini"><div><b data-f="v">0</b><span>km/h</span></div><div><b data-f="rest">0</b><span>restante</span></div><div><b data-f="eta">—</b><span>ETA destino</span></div><div><b data-f="par">0</b><span>paradas</span></div></div>
+          <div class="muted" style="font-size:12.5px" data-f="trip"></div>
+          <div class="mini"><div><b data-f="v">0</b><span>km/h · sensor simulado</span></div><div><b data-f="rest">0</b><span>restante</span></div><div><b data-f="eta">—</b><span>ETA destino</span></div><div><b data-f="par">0</b><span>paradas</span></div></div>
           <div data-f="prox" style="font-size:13px"></div><div class="progress"><i data-f="bar" style="width:0"></i></div>
-          <div class="row"><button class="btn sm" data-a="pausar">${icon("pause", 14)} <span>Pausar</span></button><button class="btn sm" data-a="parada">Parada simulada</button>
-            <button class="btn sm" data-a="menos">−10</button><input type="number" min="10" max="90" step="5" data-f="vel" style="width:68px" aria-label="Velocidade-alvo km/h"><button class="btn sm" data-a="mais">+10</button><button class="btn sm" data-a="vel">Aplicar</button></div>
+          <div class="row"><button class="btn sm" data-a="pausar">${icon("pause", 14)} <span>Pausar</span></button><button class="btn sm" data-a="recalcular">Atualizar sugestão</button><button class="btn sm" data-a="parada">Parada simulada</button></div>
+          <div data-f="destChoice" class="hide"><div class="field"><label>Escolha a unidade de destino</label><select data-f="hospital">${APP.locais.filter(l => l.tipo === "HOSPITAL").map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join("")}</select></div><button class="btn sm primary" data-a="destino" style="margin-top:6px">Iniciar transporte</button></div>
+          <div class="muted" style="font-size:12px">Sugestão calculada com os cruzamentos cadastrados. Atualize após receber informação de mudança; a simulação não recebe alertas automáticos de trânsito ou bloqueios.</div>
           <div class="row"><a class="btn sm" href="/ambulancia?amb=${encodeURIComponent(a.codigo)}" target="_blank" rel="noopener">${icon("eye", 14)} Painel da ambulância</a><button class="btn sm danger" data-a="encerrar">${icon("stop", 14)} Encerrar</button></div>`;
-        el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) return act(el, b.dataset.a); C.sel = a.codigo; C.map.updateAmbulancias(APP.snap.ambulancias, C.sel); C.map.fitRoute(C.map.net[a.rota_id]); });
+        el.addEventListener("click", e => { const b = e.target.closest("[data-a]"); if (b) return act(el, b.dataset.a); C.sel = a.codigo; C.map.updateAmbulancias(APP.snap.ambulancias, C.sel); C.map.fitRoute(C.map.net[a.rota_id] || a.rota_dinamica); C.routeFocusKey = `${a.rota_id}|${a.dist_total_m}`; });
         box.appendChild(el);
       }
       const f = n => el.querySelector(`[data-f="${n}"]`); el.classList.toggle("sel", C.sel === a.codigo);
-      f("status").textContent = OV.STATUS[a.status]; f("status").className = "chip " + (a.pausado ? "amber" : "green");
+      f("status").textContent = a.aguardando_destino ? "Escolher destino" : OV.STATUS[a.status]; f("status").className = "chip " + (a.aguardando_destino || a.pausado ? "amber" : "green");
       f("cen").textContent = a.cenario === "COM_ONDA_VERDE" ? "COM onda" : "SEM onda"; f("cen").className = "chip " + (a.cenario === "COM_ONDA_VERDE" ? "green" : "gray");
       f("v").textContent = num(a.v_kmh, 0); f("rest").textContent = dist(a.dist_restante_m); f("eta").textContent = a.eta_destino_s == null ? "—" : dur(a.eta_destino_s); f("par").textContent = a.paradas;
+      f("trip").textContent = a.aguardando_destino ? `${a.origem} → chamado em ${a.local_chamado} · aguardando escolha do hospital` : `${a.origem} → chamado em ${a.local_chamado} → ${a.destino}`;
+      f("destChoice").classList.toggle("hide", !a.aguardando_destino);
+      el.querySelector('[data-a="recalcular"]').classList.toggle("hide", a.aguardando_destino);
+      const routeKey = `${a.rota_id}|${a.dist_total_m}`;
+      if (C.sel === a.codigo && C.routeFocusKey !== routeKey) { C.map.fitRoute(C.map.net[a.rota_id] || a.rota_dinamica); C.routeFocusKey = routeKey; }
       f("bar").style.width = (100 * a.dist_percorrida_m / a.dist_total_m) + "%";
       const p = a.proximo; f("prox").innerHTML = p ? `Próximo: <b>${esc(p.sid)}</b> em ${dist(p.dist_m)} · ETA ${p.eta_s == null ? "—" : secs(p.eta_s)} · <span class="chip ${p.luz === "VERDE" ? "green" : p.luz === "AMARELO" ? "amber" : "red"}">${OV.LIGHT_PT[p.luz]}</span>${p.preparando ? ' <span class="chip amber">preparando</span>' : p.prioridade ? ' <span class="chip green">prioridade</span>' : ""}` : "Sem cruzamentos à frente.";
       el.querySelector('[data-a="pausar"] span').textContent = a.pausado ? "Continuar" : "Pausar";
-      const vi = f("vel"); if (document.activeElement !== vi && vi.dataset.set !== "1") { vi.value = Math.round(a.v_alvo_kmh); vi.dataset.set = "1"; }
     });
     Object.keys(C.cards).forEach(c => { if (!live.find(a => a.codigo === c)) { C.cards[c].remove(); delete C.cards[c]; if (C.sel === c) C.sel = null; } });
     if (!live.length && !box.querySelector(".empty") && !box.children.length) box.innerHTML = `<div class="empty">Nenhum atendimento em andamento.</div>`;
   }
   async function act(el, a) {
     const code = el.dataset.amb, s = (APP.snap.ambulancias.find(x => x.codigo === code) || {}), id = s.atendimento_id, u = `/api/atendimentos/${id}/`;
-    const vi = el.querySelector('[data-f="vel"]');
     try {
       if (a === "pausar") await post(u + (s.pausado ? "retomar" : "pausar"));
+      else if (a === "destino") { const hospital = el.querySelector('[data-f="hospital"]').value; const r = await post(u + "destino", { destino_id: hospital }); toast(`Rota definida para ${r.destino} · ${dist(r.distancia_total_m)}.`); }
+      else if (a === "recalcular") { const r = await post(u + "recalcular"); toast(`Sugestão atualizada · ${dist(r.distancia_restante_m)} até ${r.destino}.`); }
       else if (a === "encerrar") { if (await confirmBox(`Encerrar o atendimento de ${code} antes do destino? Ele será registrado como interrompido.`, "Encerrar")) await post(u + "encerrar"); }
-      else if (a === "mais" || a === "menos") { const v = Math.min(90, Math.max(10, (+vi.value || s.v_alvo_kmh) + (a === "mais" ? 10 : -10))); vi.value = v; await post(u + "velocidade", { velocidade_kmh: v }); }
-      else if (a === "vel") await post(u + "velocidade", { velocidade_kmh: +vi.value });
       else if (a === "parada") { modal("Parada simulada", `<p class="muted">A ambulância freia, fica parada pelo tempo informado e depois retoma (ex.: obstrução na via). O ETA é recalculado.</p><div class="field"><label>Duração (s)</label><input id="pd" type="number" min="1" max="300" value="15"></div>`, { actions: [{ label: "Cancelar" }, { label: "Simular parada", cls: "primary", fn: async () => { await post(u + "parada", { duracao_s: +$("#pd").value }); } }] }); setTimeout(() => $("#pd") && $("#pd").focus(), 50); }
     } catch (e) { toast(e.message, "err"); }
   }
