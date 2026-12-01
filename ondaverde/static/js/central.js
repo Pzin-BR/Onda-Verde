@@ -16,7 +16,12 @@
       ? `<a href="/ambulancia" data-id="${id}">${icon(ic)}<span>${label}</span></a>`
       : `<a href="#${id}" data-id="${id}">${icon(ic)}<span>${label}</span></a>`).join("");
     $("#burger").innerHTML = icon("menu", 22);
-    const toggle = open => { $("#side").classList.toggle("open", open); $("#sideBg").classList.toggle("on", open); };
+    const toggle = open => {
+      $("#side").classList.toggle("open", open); $("#sideBg").classList.toggle("on", open);
+      $("#burger").setAttribute("aria-expanded", String(open));
+      $("#burger").setAttribute("aria-label", open ? "Fechar menu" : "Abrir menu");
+      if (!open && $("#side").contains(document.activeElement) && $("#burger").getClientRects().length) $("#burger").focus();
+    };
     $("#burger").onclick = () => toggle(!$("#side").classList.contains("open"));
     $("#sideBg").onclick = () => toggle(false);
     document.addEventListener("keydown", e => { if (e.key === "Escape") toggle(false); });
@@ -26,11 +31,17 @@
     const v = OV.views[name] ? name : "central";
     if (APP.view && APP.view.unmount) APP.view.unmount();
     APP.viewName = v; APP.view = OV.views[v];
-    $$("#nav a").forEach(a => a.classList.toggle("active", a.dataset.id === v));
+    $$("#nav a").forEach(a => {
+      const active = a.dataset.id === v; a.classList.toggle("active", active);
+      if (active) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current");
+    });
     $("#side").classList.remove("open"); $("#sideBg").classList.remove("on");
+    $("#burger").setAttribute("aria-expanded", "false"); $("#burger").setAttribute("aria-label", "Abrir menu");
     const root = $("#view"); root.innerHTML = "";
     try { await APP.view.mount(root, APP); } catch (e) { root.innerHTML = `<div class="empty">Falha ao abrir a tela: ${esc(e.message)}</div>`; }
     if (APP.snap && APP.view.update) APP.view.update(APP.snap);
+    const heading = root.querySelector("h1");
+    if (heading) { heading.setAttribute("tabindex", "-1"); heading.focus(); }
     window.scrollTo(0, 0);
   }
   async function loadRefs() {
@@ -40,8 +51,6 @@
 
   function onState(s) {
     APP.snap = s;
-    $("#clock").textContent = "t = " + dur(s.t_sim) + " · " + num(s.fator, 1) + "x";
-    const m = $("#modo"); m.className = "state-badge " + s.modo; m.lastElementChild.textContent = s.modo === "EMERGENCIA" ? "EMERGÊNCIA" : "NORMAL";
     if (APP.view && APP.view.update) APP.view.update(s);
   }
   function onEvent(ev) {
@@ -49,36 +58,30 @@
     if (APP.view && APP.view.onEvent) APP.view.onEvent(ev);
   }
 
-  function showDefaultPwNotice() {
-    const b = $("#alertBar"); b.classList.remove("hide");
-    b.innerHTML = `<span>${icon("alert", 16)} <b>Senha de demonstração em uso.</b> Ela só deve existir neste computador local — altere-a antes de apresentar ou expor o sistema.</span><button class="btn sm" id="chpass2">Alterar senha</button>`;
-    $("#chpass2").onclick = passwordModal;
-  }
   function passwordModal() {
     modal("Alterar senha do administrador", `<div class="form-grid" style="grid-template-columns:1fr"><div class="field"><label for="pwA">Senha atual</label><input id="pwA" type="password" autocomplete="current-password"></div>
       <div class="field"><label for="pwN">Nova senha (mínimo 10 caracteres)</label><input id="pwN" type="password" autocomplete="new-password"></div><div class="field"><label for="pwC">Confirmar nova senha</label><input id="pwC" type="password" autocomplete="new-password"></div></div>`,
       { actions: [{ label: "Cancelar" }, { label: "Salvar", cls: "primary", fn: async () => {
         if ($("#pwN").value !== $("#pwC").value) throw new Error("A confirmação não confere com a nova senha.");
-        await post("/api/auth/senha", { atual: $("#pwA").value, nova: $("#pwN").value }); toast("Senha alterada."); $("#alertBar").classList.add("hide"); } }] });
+        await post("/api/auth/senha", { atual: $("#pwA").value, nova: $("#pwN").value }); toast("Senha alterada."); } }] });
     setTimeout(() => $("#pwA") && $("#pwA").focus(), 50);
   }
 
   async function init() {
     try { APP.me = await get("/api/auth/me"); } catch (e) { return; }
     if (APP.me.papel !== "ADMIN") { location.href = "/ambulancia"; return; }
+    try { await OV.loadGoogleMaps(); } catch (e) { $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     $("#who").textContent = APP.me.nome; buildNav();
-    if (APP.me.modo === "local") $("#demoChip").classList.remove("hide");
-    if (APP.me.senha_padrao) showDefaultPwNotice();
     $("#chpass").onclick = e => { e.preventDefault(); passwordModal(); };
     $("#logout").onclick = async e => { e.preventDefault(); await post("/api/auth/logout"); location.href = "/login"; };
     await loadRefs();
     window.addEventListener("hashchange", route);
-    OV.connect({ onState, onEvent, onStatus: (ok, t) => { const l = $("#live"); l.classList.toggle("off", !ok); l.lastElementChild.textContent = t; } });
+    OV.connect({ onState, onEvent });
     route();
   }
 
   // ================================================================ TELA CENTRAL
-  const C = { map: null, sel: null, cards: {}, lastKey: {}, filters: {}, evList: [], hideCycle: false, previewRoute: null, routeFocusKey: "" };
+  const C = { map: null, sel: null, cards: {}, lastKey: {}, filters: {}, evList: [], hideCycle: false, routeFocusKey: "" };
   OV.views.central = {
     async mount(root) {
       C.cards = {}; C.lastKey = {}; C.sel = null; C.evList = []; C.hideCycle = false; C.filters = {};
@@ -88,90 +91,124 @@
       <div class="grid kpis" id="kpis"></div>
       <div class="grid central">
         <section class="card"><header><h2>${icon("map")} Mapa da rede</h2><span class="chip" id="mapinfo">carregando…</span></header>
-          <div class="mapbox"><div class="map tall" id="map"></div><div class="map-badge">Sem internet: mapa esquemático (simulação segue funcionando)</div>
+          <div class="mapbox"><div class="map tall" id="map"></div><div class="map-badge">Google Maps · conexão necessária</div>
           <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#6b7a72;opacity:.6"></i>Sugestão do atendimento</div></div></div></section>
         <div class="side-stack">
-          <section class="card" id="newAt"><header><h2>${icon("bolt")} Novo atendimento</h2></header>
+          <section class="card" id="newAt"><header><h2>${icon("bolt")} Enviar chamado à ambulância</h2></header>
             <div class="form-grid" style="grid-template-columns:1fr 1fr">
               <div class="field" style="grid-column:1/-1"><label for="fAmb">Ambulância</label><select id="fAmb"></select></div>
-              <div class="field" style="grid-column:1/-1"><label for="fCall">Local do chamado</label><select id="fCall"></select></div>
+              <div class="field" style="grid-column:1/-1"><label for="fCallMode">Local do chamado</label><select id="fCallMode"><option value="cadastrado">Local cadastrado</option><option value="livre">Endereço e ponto no mapa</option></select></div>
+              <div class="field" id="savedCallField" style="grid-column:1/-1"><label for="fCall">Local cadastrado</label><select id="fCall"></select></div>
+              <div id="freeCallFields" class="form-grid hide" style="grid-column:1/-1;grid-template-columns:1fr">
+                <div class="field"><label for="fAddress">Endereço ou referência para a equipe</label><input id="fAddress" maxlength="160" placeholder="Ex.: Rua das Flores, 120, Centro"></div>
+                <button class="btn" type="button" id="pickCallPoint">Marcar local do chamado no mapa</button>
+                <div id="callPointStatus" class="muted" role="status" aria-live="polite">Nenhum ponto marcado.</div>
+                <p class="muted" style="font-size:12px;margin:0">O endereço será enviado como referência. Marque o ponto correspondente no mapa; as coordenadas do pin serão usadas para calcular a rota.</p>
+              </div>
               <div class="field"><label for="fNivel">Emergência</label><select id="fNivel"><option value="CRITICA">Crítica</option><option value="ALTA" selected>Alta</option><option value="MEDIA">Média</option></select></div>
               <div class="field"><label for="fCen">Cenário</label><select id="fCen"><option value="COM_ONDA_VERDE">COM onda verde</option><option value="SEM_ONDA_VERDE">SEM onda verde</option></select></div>
-              <div class="field" style="justify-content:flex-end"><label class="row" style="font-size:13px;color:var(--ink)"><input type="checkbox" id="fPaused" style="width:auto"> Iniciar pausado</label></div>
             </div>
-            <div id="rotaInfo" class="muted" style="margin:10px 0;font-size:13px"></div>
-            <button class="btn primary" id="btnStart" style="width:100%">${icon("play", 16)} Iniciar atendimento</button></section>
+            <div id="rotaInfo" class="muted" role="status" aria-live="polite" aria-atomic="true" style="margin:10px 0;font-size:13px"></div>
+            <button class="btn primary" id="btnStart" style="width:100%">${icon("bolt", 16)} Enviar chamado</button><div id="dispatchList" class="ev-list" aria-live="polite" style="margin-top:12px"></div></section>
           <section class="card"><header><h2>${icon("amb")} Atendimentos em andamento</h2><span class="chip" id="atCount">0</span></header><div id="atList"></div></section>
         </div>
       </div>
       <section class="card"><header><h2>${icon("light")} Semáforos</h2><span class="chip" id="semCount"></span></header><div class="grid sems" id="sems"></div></section>
       <section class="card events"><header><h2>${icon("list")} Eventos em tempo real</h2><span class="chip" id="evCount"></span></header>
-        <div class="row" style="margin-bottom:10px"><div class="seg" id="evMode" role="group" aria-label="Quais acontecimentos exibir"><button data-m="all" class="on">Todos os acontecimentos</button><button data-m="rel">Somente relevantes</button></div>
+        <div class="row" style="margin-bottom:10px"><div class="seg" id="evMode" role="group" aria-label="Quais acontecimentos exibir"><button data-m="all" class="on" aria-pressed="true">Todos os acontecimentos</button><button data-m="rel" aria-pressed="false">Somente relevantes</button></div>
           <span class="muted" style="font-size:12.5px">“Todos” inclui cada mudança de fase dos semáforos; “relevantes” oculta o ciclo normal (sem ambulância).</span></div>
         <div class="filters" id="evFilters">
-          <select id="eTipo"><option value="">Todos os tipos</option></select><select id="eSem"><option value="">Todos os semáforos</option></select>
-          <select id="eAmb"><option value="">Todas as ambulâncias</option></select>
-          <select id="eSev"><option value="">Toda severidade</option><option value="ALERTA,ERRO">Alertas e erros</option><option>INFO</option><option>SUCESSO</option><option>ALERTA</option><option>ERRO</option></select>
+          <select id="eTipo" aria-label="Filtrar por tipo de evento"><option value="">Todos os tipos</option></select><select id="eSem" aria-label="Filtrar por semáforo"><option value="">Todos os semáforos</option></select>
+          <select id="eAmb" aria-label="Filtrar por ambulância"><option value="">Todas as ambulâncias</option></select>
+          <select id="eSev" aria-label="Filtrar por severidade"><option value="">Toda severidade</option><option value="ALERTA,ERRO">Alertas e erros</option><option>INFO</option><option>SUCESSO</option><option>ALERTA</option><option>ERRO</option></select>
           <input id="eDe" type="datetime-local" title="De" aria-label="De"><input id="eAte" type="datetime-local" title="Até" aria-label="Até">
           <button class="btn sm" id="eClear">Limpar filtros</button></div>
-        <div class="ev-list" id="evList" aria-live="polite"></div></section>`;
+        <div class="ev-list" id="evList" role="region" aria-label="Eventos registrados" aria-live="off"></div>
+        <div id="evAnnounce" class="visually-hidden" aria-live="polite" aria-atomic="true"></div></section>`;
       // mapa
       C.map = new OV.OVMap($("#map"));
       C.map.setNetwork([]); $("#mapinfo").textContent = `${APP.sems.length} cruzamento(s) · sugestões calculadas sob demanda`;
       // fator
       $("#fator").innerHTML = [0.5, 1, 2, 5, 10].map(f => `<button data-f="${f}">${f}x</button>`).join("");
       $("#fator").onclick = async e => { const b = e.target.closest("button"); if (!b) return; try { await post("/api/simulacao/fator", { fator: +b.dataset.f }); } catch (x) { toast(x.message, "err"); } };
-      $("#kpis").onclick = e => { if (e.target.closest("[data-alert]")) { $("#eSev").value = "ALERTA,ERRO"; $("#eSev").dispatchEvent(new Event("change")); $("#evList").scrollIntoView({ behavior: "smooth", block: "center" }); } };
+      const filterAlerts = e => {
+        const card = e.target.closest("[data-alert]");
+        if (!card || e.type === "keydown" && !["Enter", " "].includes(e.key)) return;
+        if (e.type === "keydown") e.preventDefault();
+        $("#eSev").value = "ALERTA,ERRO"; $("#eSev").dispatchEvent(new Event("change"));
+        $("#evList").scrollIntoView({ behavior: "smooth", block: "center" });
+      };
+      $("#kpis").addEventListener("click", filterAlerts); $("#kpis").addEventListener("keydown", filterAlerts);
       setupForm(); setupEvents();
       await loadEvents();
     },
-    unmount() { if (C.map) { C.map.map.remove(); C.map = null; } },
+    unmount() { if (C.map) { C.map.destroy(); C.map = null; } },
     update(s) {
       const c = s.contagens, k = (cls, l, v, sub, ic) => `<div class="card kpi ${cls}"><div class="l">${icon(ic, 15)} ${l}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
       const key = JSON.stringify(c) + s.modo; if (C.lastKey.kpi !== key) { C.lastKey.kpi = key;
         $("#kpis").innerHTML = k("", "Ambulâncias cadastradas", c.ambulancias, "no cadastro", "users") + k(c.em_atendimento ? "red" : "", "Em atendimento", c.em_atendimento, "ocorrências ativas", "amb")
           + k("", "Semáforos", c.semaforos, "cruzamentos na rede", "light") + k(c.semaforos_prioridade ? "green" : "", "Prioridade ativa", c.semaforos_prioridade, "semáforos com onda verde", "bolt")
           + k("", "Eventos registrados", num(c.eventos, 0), "desde a instalação", "list")
-          + `<div class="card kpi click ${c.alertas ? "red" : ""}" data-alert="1" title="Clique para filtrar os alertas e erros" role="button" tabindex="0"><div class="l">${icon("alert", 15)} Alertas</div><div class="v">${num(c.alertas, 0)}</div><div class="s">alertas e erros desde a inicialização</div></div>`
+          + `<div class="card kpi click ${c.alertas ? "red" : ""}" data-alert="1" title="Clique para filtrar os alertas e erros" aria-label="Filtrar eventos de alerta e erro" role="button" tabindex="0"><div class="l">${icon("alert", 15)} Alertas</div><div class="v">${num(c.alertas, 0)}</div><div class="s">alertas e erros desde a inicialização</div></div>`
           + `<div class="card kpi"><div class="l">${icon("flag", 15)} Estado geral</div><div class="v" style="font-size:20px"><span class="state-badge ${s.modo}"><i class="dot"></i>${s.modo === "EMERGENCIA" ? "EMERGÊNCIA" : "NORMAL"}</span></div><div class="s">${s.modo === "EMERGENCIA" ? "prioridade em andamento" : "ciclo normal em todos os cruzamentos"}</div></div>`; }
       $$("#fator button").forEach(b => b.classList.toggle("on", +b.dataset.f === s.fator));
       const live = s.ambulancias.filter(a => !a.finalizado);
       C.map.updateSemaforos(s.semaforos); C.map.updateAmbulancias(s.ambulancias, C.sel);
-      renderAtendimentos(s, live); renderSems(s); refreshFormState(live);
+      renderAtendimentos(s, live); renderSems(s); refreshFormState(live); C.refreshCalls && C.refreshCalls();
     },
-    onEvent(ev) { if (matches(ev)) { C.evList.unshift(ev); C.evList.length = Math.min(C.evList.length, 500); renderEvents(true); } },
+    onEvent(ev) {
+      if (!matches(ev)) return;
+      C.evList.unshift(ev); C.evList.length = Math.min(C.evList.length, 500); renderEvents(true);
+      $("#evAnnounce").textContent = `${OV.EVT[ev.tipo] || ev.tipo}. Severidade ${ev.severidade}. ${ev.descricao}`;
+    },
   };
 
   // ---- formulário de novo atendimento
   function setupForm() {
-    const calls = APP.locais.filter(l => l.tipo !== "BASE");
+    const calls = APP.locais.filter(l => l.tipo !== "BASE" && l.tipo !== "CHAMADO");
     $("#fCall").innerHTML = calls.map(l => `<option value="${esc(l.id)}">${esc(l.nome)}</option>`).join("") || `<option value="">Cadastre um local para chamados</option>`;
-    let previewSeq = 0;
+    C.callPoint = null;
+    const customMode = () => $("#fCallMode").value === "livre";
+    const updateButton = () => { $("#btnStart").disabled = !APP.ambs.length || (customMode()
+      ? !(C.callPoint && $("#fAddress").value.trim()) : !$("#fCall").value); };
     const showRota = async () => {
-      const info = $("#rotaInfo"), seq = ++previewSeq;
-      const call = $("#fCall").value;
-      C.previewRoute = null; $("#btnStart").disabled = true;
-      if (!call) { info.textContent = "Cadastre um local para o chamado."; return; }
-      info.textContent = "Calculando uma sugestão com os cruzamentos e ciclos atuais…";
-      try {
-        const route = await get(`/api/rotas/automatica?local_chamado=${encodeURIComponent(call)}`);
-        if (seq !== previewSeq) return;
-        C.previewRoute = route;
-        info.innerHTML = `Sugestão: Base → chamado em ${esc(route.local_chamado_nome)} · ${dist(route.distancia_total_m)} · ETA estimado ${dur(route.tempo_estimado_s)}<br>Semáforos: ` +
-          route.paradas.map(p => `<span class="chip ${p.via === "PRINCIPAL" ? "green" : "amber"}">${esc(p.semaforo_id)}</span>`).join(" ");
-        C.map && C.map.fitRoute(route); $("#btnStart").disabled = false;
-      } catch (e) {
-        if (seq === previewSeq) info.textContent = e.message;
+      const info = $("#rotaInfo");
+      if (customMode()) {
+        info.textContent = C.callPoint ? "Ponto marcado. A rota rápida será calculada quando a equipe aceitar o chamado." : "Digite o endereço e marque o ponto do chamado no mapa.";
+      } else {
+        info.textContent = $("#fCall").value ? "A rota rápida será calculada quando a equipe aceitar o chamado." : "Cadastre um local para chamados.";
       }
+      updateButton();
     };
+    $("#fCallMode").onchange = () => {
+      const free = customMode(); $("#savedCallField").classList.toggle("hide", free); $("#freeCallFields").classList.toggle("hide", !free); showRota();
+    };
+    $("#fAddress").oninput = updateButton;
+    $("#pickCallPoint").onclick = async () => {
+      const point = await OV.pickOnMap(C.callPoint?.lat, C.callPoint?.lon);
+      if (!point) return;
+      C.callPoint = point; $("#callPointStatus").textContent = `Ponto selecionado: ${point.lat.toFixed(6)}, ${point.lon.toFixed(6)}`; showRota();
+    };
+    C.refreshCalls = async () => {
+      try {
+        const rows = await get("/api/chamados");
+        const recent = rows.slice(0, 5);
+        $("#dispatchList").innerHTML = recent.length ? `<h3>Chamados recentes</h3>` + recent.map(x =>
+          `<div class="ev"><b>${esc(x.ambulancia)} · ${esc(x.local_nome)}</b><div class="muted">${esc(x.nivel)} · ${esc(x.criado_em)} · ${esc(({PENDENTE:"aguardando resposta",ACEITANDO:"iniciando rota",ACEITO:"aceito",RECUSADO:"recusado"})[x.status] || x.status)}</div></div>`).join("") : "";
+      } catch (_) { }
+    };
+    C.refreshCalls();
     $("#fCall").onchange = showRota; showRota();
     $("#btnStart").onclick = async () => {
       const b = $("#btnStart"); b.disabled = true;
       try {
-        const r = await post("/api/atendimentos", { ambulancia: $("#fAmb").value, local_chamado_id: $("#fCall").value,
-          nivel: $("#fNivel").value, cenario: $("#fCen").value, iniciar_pausado: $("#fPaused").checked });
-        toast(`Atendimento ${OV.atNum(r.id)} iniciado · ${r.rota_nome} (${dist(r.distancia_total_m)}).`); C.sel = $("#fAmb").value;
-      } catch (e) { toast(e.message, "err"); } finally { b.disabled = !C.previewRoute; }
+        const payload = { ambulancia: $("#fAmb").value, nivel: $("#fNivel").value, cenario: $("#fCen").value };
+        if (customMode()) Object.assign(payload, { endereco: $("#fAddress").value.trim(), lat: C.callPoint.lat, lon: C.callPoint.lon });
+        else payload.local_id = $("#fCall").value;
+        const r = await post("/api/chamados", payload);
+        toast(`Chamado #${r.id} enviado para ${r.ambulancia}. A rota será calculada no aceite.`);
+        C.sel = $("#fAmb").value; C.refreshCalls();
+      } catch (e) { toast(e.message, "err"); } finally { updateButton(); }
     };
   }
   function refreshFormState(live) {
@@ -180,7 +217,8 @@
     if (C.lastKey.amb === key) return; C.lastKey.amb = key; const cur = sel.value;
     sel.innerHTML = APP.ambs.map(a => `<option value="${esc(a.codigo)}" ${busy.has(a.codigo) ? "disabled" : ""}>${esc(a.codigo)} — ${esc(a.nome || "")}${busy.has(a.codigo) ? " (em atendimento)" : ""}</option>`).join("") || `<option value="">Cadastre uma ambulância</option>`;
     if (cur && !busy.has(cur) && APP.ambs.some(a => a.codigo === cur)) sel.value = cur;
-    $("#btnStart").disabled = !APP.ambs.length || !C.previewRoute;
+    $("#btnStart").disabled = !APP.ambs.length || ($("#fCallMode").value === "livre"
+      ? !(C.callPoint && $("#fAddress").value.trim()) : !$("#fCall").value);
   }
 
   // ---- atendimentos ativos (cartões persistentes: não recriam os controles a cada atualização)
@@ -247,7 +285,7 @@
     OV.get("/api/semaforos").then(l => { $("#eSem").innerHTML = `<option value="">Todos os semáforos</option>` + l.map(s => `<option>${esc(s.id)}</option>`).join(""); });
     $("#eAmb").innerHTML += APP.ambs.map(a => `<option>${esc(a.codigo)}</option>`).join("");
     const rd = () => { C.filters = { tipo: $("#eTipo").value, semaforo: $("#eSem").value, ambulancia: $("#eAmb").value, severidade: $("#eSev").value, de: $("#eDe").value, ate: $("#eAte").value }; loadEvents(); };
-    const setMode = m => { C.hideCycle = m === "rel"; $$("#evMode button").forEach(b => b.classList.toggle("on", b.dataset.m === m)); };
+    const setMode = m => { C.hideCycle = m === "rel"; $$("#evMode button").forEach(b => { const selected = b.dataset.m === m; b.classList.toggle("on", selected); b.setAttribute("aria-pressed", String(selected)); }); };
     $$("#evMode button").forEach(b => b.onclick = () => { setMode(b.dataset.m); loadEvents(); });
     $$("#evFilters select, #evFilters input").forEach(i => i.onchange = rd);
     $("#eClear").onclick = () => { $$("#evFilters select").forEach(s => s.value = ""); $$("#evFilters input[type=datetime-local]").forEach(i => i.value = ""); setMode("all"); rd(); };

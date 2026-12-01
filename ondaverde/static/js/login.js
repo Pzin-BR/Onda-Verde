@@ -2,7 +2,12 @@
 "use strict";
 (() => {
   const { $ } = OV;
-  const tab = a => { $("#tAdmin").classList.toggle("on", a); $("#tEquipe").classList.toggle("on", !a); $("#fAdmin").classList.toggle("hide", !a); $("#fEquipe").classList.toggle("hide", a); };
+  const tab = a => {
+    $("#tAdmin").classList.toggle("on", a); $("#tEquipe").classList.toggle("on", !a);
+    $("#tAdmin").setAttribute("aria-pressed", String(a)); $("#tEquipe").setAttribute("aria-pressed", String(!a));
+    $("#fAdmin").classList.toggle("hide", !a); $("#fEquipe").classList.toggle("hide", a);
+    $("#fAdmin").setAttribute("aria-hidden", String(!a)); $("#fEquipe").setAttribute("aria-hidden", String(a));
+  };
   $("#tAdmin").onclick = () => tab(true); $("#tEquipe").onclick = () => tab(false);
   async function go(ev, body, errEl) {
     ev.preventDefault(); errEl.classList.add("hide");

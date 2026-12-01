@@ -84,8 +84,11 @@ def _secret():
     return open(C.SECRET_FILE).read().strip()
 
 
-CSP = ("default-src 'self'; img-src 'self' data: https://basemaps.cartocdn.com; "
-       "style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; font-src 'self'; object-src 'none'; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com; "
+       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.googleapis.com https://*.gstatic.com *.google.com blob:; "
+       "connect-src 'self' https://*.googleapis.com https://*.gstatic.com *.google.com data: blob:; "
+       "frame-src *.google.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; object-src 'none'; "
        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 
 
@@ -119,7 +122,7 @@ def create_app(db_path=None, start_runner=True, secret=None, env=None, admin_pas
         resp.headers["Content-Security-Policy"] = CSP
         resp.headers["X-Content-Type-Options"] = "nosniff"
         resp.headers["X-Frame-Options"] = "DENY"
-        resp.headers["Referrer-Policy"] = "same-origin"
+        resp.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         if resp.mimetype in ("application/json", "text/html", "text/event-stream") or resp.mimetype == "text/csv":
             resp.headers["Cache-Control"] = "no-store"
         return resp

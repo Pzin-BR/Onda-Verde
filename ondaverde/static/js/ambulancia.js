@@ -5,6 +5,7 @@
   let me;
   try { me = await get("/api/auth/me"); } catch (e) { return; }
   const isAdmin = me.papel === "ADMIN";
+  try { await OV.loadGoogleMaps(); } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const q = new URLSearchParams(location.search);
   let code = isAdmin ? q.get("amb") : me.ambulancia;
   const [rotas, ambs, locais] = await Promise.all([get("/api/rotas"), get("/api/ambulancias"), get("/api/locais")]);
@@ -20,6 +21,11 @@
   // ---------------------------------------------------------- sem atendimento: iniciar ocorrência
   function renderIdle() {
     killMap();
+    if (!isAdmin) {
+      $("#app").innerHTML = `<div class="amb-grid" style="grid-template-columns:minmax(0,760px);justify-content:center"><section class="card"><header><h2>${icon("bolt")} Chamados recebidos</h2></header><p class="muted">A central enviará os chamados para esta ambulância. Ao aceitar, a rota será calculada e o deslocamento começará.</p><div id="inbox" aria-live="polite"><div class="empty">Buscando chamados…</div></div></section></div>`;
+      refreshInbox();
+      return;
+    }
     const calls = locais.filter(l => l.tipo !== "BASE");
     $("#app").innerHTML = `<div class="amb-grid" style="grid-template-columns:minmax(0,560px);justify-content:center">
       ${isAdmin ? `<section class="card"><div class="field"><label for="selAmb">Ambulância</label><select id="selAmb">${ambs.map(a => `<option ${a.codigo === code ? "selected" : ""} value="${esc(a.codigo)}">${esc(a.codigo)} — ${esc(a.nome || "")}</option>`).join("")}</select></div></section>` : ""}
@@ -47,6 +53,27 @@
     $("#go").onclick = async () => { const b = $("#go"); b.disabled = true; try { const r = await post("/api/atendimentos", { ambulancia: code, local_chamado_id: $("#call").value, nivel: $("#n").value }); toast(`Atendimento iniciado · ${r.rota_nome} (${dist(r.distancia_total_m)}).`); } catch (e) { toast(e.message, "err"); } finally { b.disabled = false; } };
   }
 
+  async function refreshInbox() {
+    const box = $("#inbox"); if (!box || mode !== "idle") return;
+    try {
+      const calls = (await get("/api/chamados")).filter(c => c.status === "PENDENTE");
+      if (!calls.length) { box.innerHTML = `<div class="empty">Nenhum chamado aguardando resposta.</div>`; return; }
+      box.innerHTML = calls.map(c => `<article class="card" style="margin-top:12px;border-left:4px solid ${c.nivel === "CRITICA" ? "#dc2626" : c.nivel === "ALTA" ? "#ea580c" : "#2563eb"}"><h3>Chamado #${c.id} · ${esc(c.local_nome)}</h3><p>Prioridade: <b>${esc(c.nivel)}</b></p><p class="muted">Recebido em ${esc(c.criado_em)} · ${esc(c.cenario === "COM_ONDA_VERDE" ? "Onda verde ativa" : "Ciclo normal")}</p><div class="row"><button class="btn primary" data-call-accept="${c.id}">Aceitar e iniciar rota</button><button class="btn" data-call-decline="${c.id}">Recusar chamado</button></div></article>`).join("");
+      box.querySelectorAll("[data-call-accept]").forEach(b => b.onclick = () => respondCall(b, "aceitar"));
+      box.querySelectorAll("[data-call-decline]").forEach(b => b.onclick = () => respondCall(b, "recusar"));
+    } catch (e) { box.innerHTML = `<div class="empty">Não foi possível atualizar os chamados. ${esc(e.message)}</div>`; }
+  }
+  async function respondCall(button, action) {
+    button.disabled = true;
+    try {
+      const id = button.dataset.callAccept || button.dataset.callDecline;
+      const result = await post(`/api/chamados/${id}/${action}`);
+      if (action === "aceitar") toast(`Chamado aceito. Rota para ${result.rota_nome} iniciada (${dist(result.distancia_total_m)}).`);
+      else toast("Chamado recusado e central notificada.");
+      await refreshInbox();
+    } catch (e) { toast(e.message, "err"); button.disabled = false; await refreshInbox(); }
+  }
+
   // ---------------------------------------------------------------- atendimento ativo
   function renderActive(a) {
     killMap();
@@ -56,7 +83,7 @@
         <div class="wave-hero" id="hero"><div id="heroTl"></div><div><div id="heroKick" class="muted" style="font-weight:700;letter-spacing:.06em;font-size:12px;text-transform:uppercase"></div><h2 id="heroTitle"></h2><div id="heroSub" class="muted" style="margin-top:4px"></div>
           <div class="row" style="margin-top:12px;gap:24px"><div><div class="muted" style="font-size:11px;font-weight:700">PRÓXIMO SEMÁFORO</div><div class="big" id="hNext">—</div></div><div><div class="muted" style="font-size:11px;font-weight:700">DISTÂNCIA</div><div class="big"><span id="hDist">—</span></div></div><div><div class="muted" style="font-size:11px;font-weight:700">ETA</div><div class="big"><span id="hEta">—</span></div></div></div>
           <div class="row" style="margin-top:12px" id="hChips"></div></div></div>
-        <section class="card"><div class="mapbox" style="border-color:#1c3326"><div class="map" style="height:430px" id="map"></div><div class="map-badge">Sem internet: mapa esquemático</div></div>
+        <section class="card"><div class="mapbox" style="border-color:#1c3326"><div class="map" style="height:430px" id="map"></div><div class="map-badge">Google Maps · conexão necessária</div></div>
           <div class="route-bar" id="rbar"><div class="fill" id="rfill"></div></div></section>
         <section class="card"><header><h2>${icon("light")} Próximos cruzamentos</h2></header><div class="stop-list" id="stops"></div></section>
       </div>
@@ -87,7 +114,7 @@
     if ($("#selAmb")) $("#selAmb").onchange = e => { code = e.target.value; history.replaceState(null, "", "?amb=" + encodeURIComponent(code)); setIdent(); mode = null; events = []; if (snap) onState(snap); };
     $("#evs").innerHTML = events.slice(0, 40).map(OV.evHTML).join("");
   }
-  function killMap() { if (map) { map.map.remove(); map = null; } }
+  function killMap() { if (map) { map.destroy(); map = null; } }
 
   function hero(a) {
     const p = a.proximo, h = $("#hero"); let cls = "", kick, title, sub, luz = p ? p.luz : "VERDE", chips = [];
@@ -140,20 +167,21 @@
     map.updateSemaforos(route); map.updateAmbulancias([a], a.codigo);
     const routeKey = `${a.rota_id}|${a.dist_total_m}`;
     if (routeKey !== mapRouteKey) { map.fitRoute(a.rota_dinamica || rotas.find(x => x.id === a.rota_id)); mapRouteKey = routeKey; }
-    const ll = L.latLng(a.lat, a.lon); if (!map.map.getBounds().pad(-0.35).contains(ll)) map.map.panTo(ll, { animate: true, duration: .4 });
+    if (!map.containsPoint(a.lat, a.lon)) map.panTo(a.lat, a.lon);
   }
 
   function onState(s) {
-    snap = s; $("#clock").textContent = "t = " + dur(s.t_sim);
+    snap = s;
     const a = s.ambulancias.filter(x => x.codigo === code && !(x.finalizado && x.atendimento_id === dismissed)).sort((x, y) => (x.finalizado ? 1 : 0) - (y.finalizado ? 1 : 0))[0];
     const m = a ? "active:" + a.atendimento_id : "idle";
     if (m !== mode) { mode = m; last_tl = ""; update.h = ""; if (a) renderActive(a); else renderIdle(); }
     if (a) update(a);
+    else if (!isAdmin) refreshInbox();
   }
   function onEvent(ev) {
     if (ev.ambulancia !== code && !(isAdmin && ev.ambulancia === code)) return;
     events.unshift(ev); events.length = Math.min(events.length, 60);
     const box = $("#evs"); if (box) { box.insertAdjacentHTML("afterbegin", OV.evHTML(ev)); while (box.children.length > 40) box.lastChild.remove(); }
   }
-  OV.connect({ onState, onEvent, onStatus: (ok, t) => { const l = $("#live"); l.classList.toggle("off", !ok); l.lastElementChild.textContent = t; } });
+  OV.connect({ onState, onEvent });
 })();

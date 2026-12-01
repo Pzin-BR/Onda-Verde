@@ -16,6 +16,10 @@ h1{font-size:22px;letter-spacing:-.01em} h2{font-size:16px} h3{font-size:14px}
 a{color:var(--brand-d)}
 .muted{color:var(--muted)} .mono{font-family:var(--mono)} .nowrap{white-space:nowrap}
 .hide{display:none!important}
+.visually-hidden{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.skip-link{position:fixed;left:12px;top:12px;z-index:5000;transform:translateY(-180%);padding:10px 14px;border-radius:8px;background:#fff;color:#12301f;font-weight:700;box-shadow:0 2px 12px #0004}
+.skip-link:focus{transform:translateY(0)}
+:focus-visible{outline:3px solid #14532d!important;outline-offset:3px!important}
 
 /* ---------- shell ---------- */
 .shell{display:grid;grid-template-columns:240px 1fr;min-height:100%}
@@ -23,7 +27,7 @@ a{color:var(--brand-d)}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 8px 16px;color:#fff;font-weight:700;font-size:17px;letter-spacing:-.01em}
 .brand .logo{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#22c55e,#15803d);display:grid;place-items:center;box-shadow:0 0 0 4px rgba(34,197,94,.15)}
 .brand small{display:block;font-weight:500;font-size:11px;color:#8fb9a1;letter-spacing:.04em;text-transform:uppercase}
-.nav a{display:flex;align-items:center;gap:11px;padding:10px 12px;border-radius:10px;color:#b7d3c3;text-decoration:none;font-weight:500;cursor:pointer;transition:.15s}
+.nav a{display:flex;align-items:center;gap:11px;min-height:44px;padding:10px 12px;border-radius:10px;color:#b7d3c3;text-decoration:none;font-weight:500;cursor:pointer;transition:.15s}
 .nav a:hover{background:rgba(255,255,255,.06);color:#fff}
 .nav a.active{background:rgba(34,197,94,.16);color:#fff;box-shadow:inset 3px 0 0 var(--brand-2)}
 .nav svg{flex:none;opacity:.9}
@@ -32,7 +36,7 @@ a{color:var(--brand-d)}
 .main{min-width:0;display:flex;flex-direction:column}
 .top{display:flex;align-items:center;gap:12px;padding:14px 24px;background:rgba(255,255,255,.85);backdrop-filter:blur(8px);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:40}
 .top .grow{flex:1}
-.burger{display:none;background:none;border:0;padding:6px;cursor:pointer}
+.burger{display:none;background:none;border:0;padding:6px;min-width:44px;min-height:44px;cursor:pointer}
 .content{padding:22px 24px 40px;display:flex;flex-direction:column;gap:18px;max-width:1700px;width:100%;margin:0 auto}
 .page-head{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .page-head p{margin:4px 0 0;color:var(--muted)}
@@ -57,13 +61,13 @@ a{color:var(--brand-d)}
 @keyframes blink{50%{opacity:.25}}
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:#fff;cursor:pointer;font-weight:600;transition:.15s;white-space:nowrap}
 .btn:hover{background:var(--soft);border-color:#c9d5ce} .btn:active{transform:translateY(1px)}
-.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff} .btn.primary:hover{background:#15803d}
+.btn.primary{background:#166534;border-color:#166534;color:#fff} .btn.primary:hover{background:#14532d}
 .btn.danger{background:#fff;border-color:#fecaca;color:#b91c1c} .btn.danger:hover{background:#fef2f2}
 .btn.sm{padding:5px 10px;font-size:12.5px;border-radius:8px} .btn[disabled]{opacity:.5;cursor:not-allowed}
 .btn.ghost{background:transparent;border-color:transparent} .btn.icon{padding:7px}
 .field{display:flex;flex-direction:column;gap:5px;min-width:0} .field label{font-size:12px;font-weight:600;color:var(--muted)}
 input,select,textarea{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:#fff;min-width:0;width:100%}
-input:focus,select:focus,textarea:focus,.btn:focus-visible{outline:2px solid rgba(34,197,94,.45);outline-offset:1px;border-color:var(--brand)}
+input:focus-visible,select:focus-visible,textarea:focus-visible{border-color:#14532d}
 .form-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .chip{display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:99px;font-size:12px;font-weight:600;background:#eef2ef;color:#3d4a43;white-space:nowrap}
@@ -98,6 +102,8 @@ tr:last-child td{border-bottom:0} tbody tr:hover{background:var(--soft)}
 .amb-pin.paused{border-color:var(--amber)} .amb-pin.done{border-color:var(--gray)}
 .amb-tag{position:absolute;top:36px;left:50%;transform:translateX(-50%);background:#0b1d15;color:#fff;border-radius:6px;font-size:11px;font-weight:700;padding:1px 6px;white-space:nowrap}
 .sem-pin{position:relative;width:30px;height:30px}
+.sem-pin .geo-mark{position:absolute;top:-5px;right:-7px;z-index:2;width:14px;height:14px;display:grid;place-items:center;border:1px solid #fff;border-radius:50%;font-size:9px;font-weight:900;line-height:1;box-shadow:0 1px 3px #0008}
+.sem-pin .geo-mark.real{background:#16a34a;color:#fff}.sem-pin .geo-mark.approx{background:#2563eb;color:#fff}.sem-pin .geo-mark.demo{background:#d97706;color:#fff}
 .sem-pin .id{position:absolute;top:30px;left:50%;transform:translateX(-50%);font-size:10.5px;font-weight:800;background:#fff;border:1px solid var(--line);border-radius:5px;padding:0 4px;color:#0b1d15}
 .sem-pin .ring{position:absolute;inset:-5px;border-radius:50%;border:3px solid var(--brand-2);animation:ring 1.3s infinite;pointer-events:none}
 .sem-pin .ring.prep{border-color:var(--amber)}
@@ -155,7 +161,7 @@ tr:last-child td{border-bottom:0} tbody tr:hover{background:var(--soft)}
 .amb-body .card{background:#101f17;border-color:#1c3326;box-shadow:none}
 .amb-body .muted{color:#8aa596} .amb-body .top{background:rgba(10,21,16,.9);border-color:#1c3326;color:#e6f2ea}
 .amb-body .btn{background:#14281d;border-color:#24402f;color:#e6f2ea} .amb-body .btn:hover{background:#1a3326}
-.amb-body .btn.primary{background:var(--brand);border-color:var(--brand)} .amb-body .btn.danger{background:#2a1414;border-color:#5b2323;color:#fca5a5}
+.amb-body .btn.primary{background:#166534;border-color:#166534;color:#fff} .amb-body .btn.danger{background:#2a1414;border-color:#5b2323;color:#fca5a5}
 .amb-body input,.amb-body select{background:#0f1d15;border-color:#24402f;color:#e6f2ea}
 .amb-body .field label{color:#8aa596}
 .amb-body .chip{background:#1a3326;color:#c7e3d3}

@@ -9,7 +9,18 @@
   const V = id => $("#" + id).value;
   const charts = [];
   const killCharts = () => { while (charts.length) charts.pop().destroy(); };
-  const mkChart = (el, cfg) => { const c = new Chart(el, cfg); charts.push(c); return c; };
+  const mkChart = (el, cfg) => {
+    const title = cfg.options?.plugins?.title?.text;
+    const titleText = Array.isArray(title) ? title.join(". ") : title || "Gráfico";
+    const summaries = (cfg.data.datasets || []).map(ds => {
+      const values = (ds.data || []).map(point => Number(typeof point === "object" ? point?.y : point)).filter(Number.isFinite);
+      if (!values.length) return `${ds.label || "Série"}: sem valores numéricos.`;
+      const bounds = values.reduce((out, value) => [Math.min(out[0], value), Math.max(out[1], value)], [Infinity, -Infinity]);
+      return `${ds.label || "Série"}: ${values.length} pontos, de ${num(bounds[0], 1)} a ${num(bounds[1], 1)}.`;
+    });
+    el.setAttribute("role", "img"); el.setAttribute("aria-label", `${titleText}. ${summaries.join(" ")}`);
+    const c = new Chart(el, cfg); charts.push(c); return c;
+  };
   const GREEN = "#16a34a", GRAY = "#9aa5a0", AMBER = "#f59e0b";
   Chart.defaults.font.family = getComputedStyle(document.body).fontFamily; Chart.defaults.color = "#5f6d66";
 
@@ -66,7 +77,7 @@
         <td><b>${esc(s.id)}</b>${demoTag(s)}</td><td>${esc(s.via_principal)} / ${esc(s.via_transversal)}</td><td class="mono" style="font-size:12px">${num(s.lat, 5)}, ${num(s.lon, 5)}</td>
         <td>${num(s.verde_principal_s, 0)} / ${num(s.verde_transversal_s, 0)} s</td><td>${num(s.amarelo_s, 0)} s</td><td>${num(s.entrelinha_s, 0)} s</td><td>${num(s.verde_minimo_s, 0)} s</td>
         <td>${num(s.verde_principal_s + s.verde_transversal_s + 2 * (s.amarelo_s + s.entrelinha_s), 0)} s</td>
-        <td class="nowrap"><button class="btn sm" data-e="${esc(s.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(s.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>
+        <td class="nowrap"><button class="btn sm" data-e="${esc(s.id)}" aria-label="Editar semáforo ${esc(s.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(s.id)}" aria-label="Excluir semáforo ${esc(s.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>
       <p class="muted" style="font-size:12.5px">Novos tempos entram em vigor no início do próximo ciclo (um amarelo em andamento nunca é encurtado).</p>`;
     $("#n").onclick = () => semForm(); $$("[data-e]").forEach(b => b.onclick = () => semForm(R.sems.find(s => s.id === b.dataset.e)));
     $$("[data-d]").forEach(b => b.onclick = async () => { if (await confirmBox(`Excluir o cruzamento ${b.dataset.d}?`, "Excluir")) { try { await del("/api/semaforos/" + b.dataset.d); toast("Cruzamento excluído."); reload(); } catch (e) { toast(e.message, "err"); } } });
@@ -87,7 +98,7 @@
     const L = A().locais;
     $("#rbox").innerHTML = `<header><h2>${icon("flag")} Locais (base, chamados e hospitais)</h2><button class="btn primary" id="n">${icon("plus", 16)} Novo local</button></header>
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Nome</th><th>Tipo</th><th>Posição</th><th></th></tr></thead><tbody>${L.map(l => `<tr><td><b>${esc(l.id)}</b>${demoTag(l)}</td><td>${esc(l.nome)}</td><td>${esc(l.tipo)}</td><td class="mono" style="font-size:12px">${num(l.lat, 5)}, ${num(l.lon, 5)}</td>
-        <td class="nowrap"><button class="btn sm" data-e="${esc(l.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(l.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>`;
+        <td class="nowrap"><button class="btn sm" data-e="${esc(l.id)}" aria-label="Editar local ${esc(l.nome || l.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(l.id)}" aria-label="Excluir local ${esc(l.nome || l.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>`;
     const f = l => { const mm = modal(l ? `Editar ${l.id}` : "Novo local", `<div class="form-grid">${field("lId", "Identificador", l?.id, l ? "disabled" : 'maxlength="20"')}${field("lNome", "Nome", l?.nome)}
       <div class="field"><label>Tipo</label><select id="lTipo">${["BASE", "HOSPITAL", "OCORRENCIA", "PONTO"].map(t => `<option ${l?.tipo === t ? "selected" : ""}>${t}</option>`).join("")}</select></div>
       ${field("lLat", "Latitude", l?.lat ?? "-31.33", 'type="number" step="0.00001"')}${field("lLon", "Longitude", l?.lon ?? "-54.11", 'type="number" step="0.00001"')}
@@ -103,7 +114,7 @@
     $("#rbox").innerHTML = `<header><h2>${icon("route")} Rotas (${rs.length})</h2><button class="btn primary" id="n">${icon("plus", 16)} Nova rota</button></header>
       <div class="table-wrap"><table><thead><tr><th>ID</th><th>Nome</th><th>Origem → Destino</th><th>Cruzamentos</th><th>Distância</th><th></th></tr></thead><tbody>${rs.map(r => `<tr><td><b>${esc(r.id)}</b>${demoTag(r)}</td><td>${esc(r.nome)}</td><td>${esc(r.origem.nome)} → ${esc(r.destino.nome)}</td>
         <td>${r.paradas.map(p => `<span class="chip ${p.via === "PRINCIPAL" ? "green" : "amber"}">${esc(p.semaforo_id)}</span>`).join(" ")}</td><td>${dist(r.distancia_total_m)}</td>
-        <td class="nowrap"><button class="btn sm" data-e="${esc(r.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(r.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>
+        <td class="nowrap"><button class="btn sm" data-e="${esc(r.id)}" aria-label="Editar rota ${esc(r.nome || r.id)}">${icon("edit", 14)}</button> <button class="btn sm danger" data-d="${esc(r.id)}" aria-label="Excluir rota ${esc(r.nome || r.id)}">${icon("trash", 14)}</button></td></tr>`).join("")}</tbody></table></div>
       <p class="muted" style="font-size:12.5px"><span class="chip green">verde</span> = a rota chega ao cruzamento pela via principal · <span class="chip amber">âmbar</span> = pela via transversal.</p>`;
     $("#n").onclick = () => rotaForm(); $$("[data-e]").forEach(b => b.onclick = () => rotaForm(rs.find(r => r.id === b.dataset.e)));
     $$("[data-d]").forEach(b => b.onclick = async () => { if (await confirmBox(`Excluir a rota ${b.dataset.d}?`, "Excluir")) { try { const r = await del("/api/rotas/" + b.dataset.d); toast("Rota " + r.resultado + "."); reload(); } catch (e) { toast(e.message, "err"); } } });

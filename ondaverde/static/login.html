@@ -5,16 +5,16 @@
 <body class="login-page"><main class="login-card">
   <div class="brand"><span class="logo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M2 14c3-7 6 7 10 0s6-5 10-3"/></svg></span><div>Onda Verde<small>Gestão inteligente de semáforos</small></div></div>
   <div class="hint hide" id="demoNote"></div>
-  <div class="tabs" role="tablist" style="margin-top:12px"><button id="tAdmin" class="on" type="button">Operador / Administrador</button><button id="tEquipe" type="button">Equipe da ambulância</button></div>
-  <form id="fAdmin" autocomplete="on">
+  <div class="tabs" role="group" aria-label="Tipo de acesso" style="margin-top:12px"><button id="tAdmin" class="on" type="button" aria-pressed="true" aria-controls="fAdmin">Operador / Administrador</button><button id="tEquipe" type="button" aria-pressed="false" aria-controls="fEquipe">Equipe da ambulância</button></div>
+  <form id="fAdmin" autocomplete="on" aria-hidden="false">
     <div class="field"><label for="usuario">Usuário</label><input id="usuario" name="usuario" required autofocus autocomplete="username"></div>
     <div class="field"><label for="senha">Senha</label><input id="senha" name="senha" type="password" required autocomplete="current-password"></div>
-    <div class="err-msg hide" id="eA"></div><button class="btn primary" type="submit">Entrar na central</button>
+    <div class="err-msg hide" id="eA" role="alert" aria-live="assertive"></div><button class="btn primary" type="submit">Entrar na central</button>
   </form>
-  <form id="fEquipe" class="hide">
+  <form id="fEquipe" class="hide" aria-hidden="true">
     <div class="field"><label for="codigo">Identificador da ambulância</label><input id="codigo" name="codigo" placeholder="AMB-01" required></div>
     <div class="field"><label for="pin">PIN da equipe</label><input id="pin" name="pin" type="password" inputmode="numeric" required></div>
-    <div class="err-msg hide" id="eE"></div><button class="btn primary" type="submit">Abrir painel da ambulância</button>
+    <div class="err-msg hide" id="eE" role="alert" aria-live="assertive"></div><button class="btn primary" type="submit">Abrir painel da ambulância</button>
   </form>
 </main>
 <script src="/static/js/common.js"></script><script src="/static/js/login.js"></script></body></html>

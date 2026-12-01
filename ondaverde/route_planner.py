@@ -20,6 +20,7 @@ LOCAL_SNAP_LIMIT_M = 2500.0
 LOCAL_SNAP_COUNT = 3
 GENERIC_STREETS = {"", "via principal", "via transversal", "principal", "transversal", "via"}
 MAX_ROUTING_SNAP_M = 250.0
+MAX_SIGNAL_ROUTE_OFFSET_M = 30.0
 ROUTE_SIMPLIFY_M = 2.0
 _ROAD_CACHE = {}
 _ROAD_CACHE_LOCK = threading.Lock()
@@ -55,9 +56,13 @@ def _simplify_geometry(coords):
 
 
 def _road_legs(anchors):
-    """Obtém uma geometria viária por trecho via API compatível com OSRM."""
+    """Obtém a geometria recomendada do Google Maps ou do OSRM configurado."""
     if len(anchors) < 2:
-        return []
+        return {"legs": [], "waypoints": []}
+    if C.ROUTING_PROVIDER == "google":
+        return _google_road_legs(anchors)
+    if C.ROUTING_PROVIDER != "osrm":
+        raise RoutePlanError("ONDA_VERDE_ROUTING_PROVIDER deve ser 'google' ou 'osrm'.", 500)
     coords_key = tuple((round(float(p["lon"]), 6), round(float(p["lat"]), 6)) for p in anchors)
     cache_key = (C.ROUTING_BASE_URL, coords_key)
     with _ROAD_CACHE_LOCK:
@@ -80,7 +85,10 @@ def _road_legs(anchors):
         raise RoutePlanError("O roteador viário não encontrou caminho entre os pontos deste trecho. "
                              "Confira as coordenadas dos locais e semáforos.")
     waypoints = payload.get("waypoints") or []
-    if len(waypoints) != len(anchors) or any(float(w.get("distance", 0)) > MAX_ROUTING_SNAP_M for w in waypoints):
+    if (len(waypoints) != len(anchors)
+            or any(float(w.get("distance", 0)) > MAX_ROUTING_SNAP_M
+                   or not isinstance(w.get("location"), list)
+                   or len(w["location"]) != 2 for w in waypoints)):
         raise RoutePlanError("Um ponto está longe demais de uma rua dirigível no mapa. Corrija a posição do local "
                              "ou do semáforo antes de sugerir o trajeto.")
     legs = payload["routes"][0].get("legs", [])
@@ -89,9 +97,13 @@ def _road_legs(anchors):
     result = []
     for leg in legs:
         coordinates = []
+        steps = []
         for step in leg.get("steps", []):
             geometry = step.get("geometry") or {}
-            coordinates.extend(geometry.get("coordinates", []))
+            step_coordinates = geometry.get("coordinates", [])
+            coordinates.extend(step_coordinates)
+            if len(step_coordinates) >= 2:
+                steps.append({"coordinates": step_coordinates, "name": step.get("name") or ""})
         cleaned = []
         for point in coordinates:
             if not cleaned or point != cleaned[-1]:
@@ -99,13 +111,114 @@ def _road_legs(anchors):
         if len(cleaned) < 2:
             raise RoutePlanError("O roteador retornou geometria insuficiente para desenhar a rua.")
         cleaned = _simplify_geometry(cleaned)
-        result.append({"coordinates": cleaned, "distance": float(leg.get("distance", 0)),
+        result.append({"coordinates": cleaned, "steps": steps, "distance": float(leg.get("distance", 0)),
                        "duration": float(leg.get("duration", 0))})
+    result = {"legs": result,
+              "waypoints": [{"lon": float(w["location"][0]), "lat": float(w["location"][1])}
+                            for w in waypoints]}
     with _ROAD_CACHE_LOCK:
         if len(_ROAD_CACHE) >= 512:
             _ROAD_CACHE.pop(next(iter(_ROAD_CACHE)))
         _ROAD_CACHE[cache_key] = result
     return result
+
+
+def _decode_google_polyline(encoded):
+    points, index, lat, lon = [], 0, 0, 0
+    while index < len(encoded):
+        values = []
+        for _ in range(2):
+            result, shift = 0, 0
+            while True:
+                byte = ord(encoded[index]) - 63
+                index += 1
+                result |= (byte & 0x1f) << shift
+                shift += 5
+                if byte < 0x20:
+                    break
+            values.append(~(result >> 1) if result & 1 else result >> 1)
+        lat += values[0]
+        lon += values[1]
+        points.append([lon / 1e5, lat / 1e5])
+    return points
+
+
+def _google_road_legs(anchors):
+    """Usa TRAFFIC_AWARE_OPTIMAL, o perfil documentado como equivalente ao Maps."""
+    if not C.GOOGLE_MAPS_ROUTES_API_KEY:
+        raise RoutePlanError("Configure GOOGLE_MAPS_ROUTES_API_KEY para usar o roteador Google Maps.", 503)
+    origin, destination = anchors[0], anchors[-1]
+    payload = {
+        "origin": {"location": {"latLng": {"latitude": float(origin["lat"]), "longitude": float(origin["lon"])}}},
+        "destination": {"location": {"latLng": {"latitude": float(destination["lat"]), "longitude": float(destination["lon"])}}},
+        "travelMode": "DRIVE", "routingPreference": "TRAFFIC_AWARE_OPTIMAL",
+        "polylineQuality": "HIGH_QUALITY", "polylineEncoding": "ENCODED_POLYLINE",
+        "languageCode": "pt-BR", "units": "METRIC",
+    }
+    request = urllib.request.Request("https://routes.googleapis.com/directions/v2:computeRoutes",
+        data=json.dumps(payload).encode("utf-8"), method="POST", headers={
+            "Content-Type": "application/json", "X-Goog-Api-Key": C.GOOGLE_MAPS_ROUTES_API_KEY,
+            "X-Goog-FieldMask": ("routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline,"
+                "routes.legs.distanceMeters,routes.legs.duration,routes.legs.steps.distanceMeters,"
+                "routes.legs.steps.polyline.encodedPolyline,routes.legs.steps.navigationInstruction.instructions"),
+            "User-Agent": "OndaVerde/1.0"})
+    try:
+        with urllib.request.urlopen(request, timeout=C.ROUTING_TIMEOUT_S) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        try:
+            error = json.loads(exc.read().decode("utf-8")).get("error", {})
+        except (ValueError, OSError):
+            error = {}
+        details = [str(error.get("message", "")).strip()]
+        if error.get("status"):
+            details.append("status " + str(error["status"]))
+        reasons, services = [], []
+        for item in error.get("details", []):
+            if not isinstance(item, dict):
+                continue
+            if item.get("reason"):
+                reasons.append(str(item["reason"]))
+            service = (item.get("metadata") or {}).get("service")
+            if service:
+                services.append(str(service))
+        if reasons:
+            details.append("motivo " + ", ".join(dict.fromkeys(reasons)))
+        if services:
+            details.append("service " + ", ".join(dict.fromkeys(services)))
+        detail = "; ".join(part for part in details if part)
+        raise RoutePlanError("Google Routes API recusou o cálculo. Confira a chave, o faturamento e se a Routes API "
+                             "está habilitada." + (f" Detalhe: {detail}" if detail else ""), 502) from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        raise RoutePlanError("Não foi possível consultar a Google Routes API.", 502) from exc
+    routes = data.get("routes") or []
+    if not routes:
+        raise RoutePlanError("O Google Maps não encontrou um trajeto dirigível entre estes pontos.")
+    route = routes[0]
+    legs = route.get("legs") or []
+    if len(legs) != 1:
+        raise RoutePlanError("O Google Maps retornou um trajeto incompleto.")
+    steps, coordinates = [], []
+    for step in legs[0].get("steps") or []:
+        encoded = (step.get("polyline") or {}).get("encodedPolyline")
+        if not encoded:
+            continue
+        path = _decode_google_polyline(encoded)
+        coordinates.extend(path if not coordinates else path[1:])
+        steps.append({"coordinates": path,
+                      "name": (step.get("navigationInstruction") or {}).get("instructions", "")})
+    if len(coordinates) < 2:
+        encoded = (route.get("polyline") or {}).get("encodedPolyline")
+        coordinates = _decode_google_polyline(encoded) if encoded else []
+    if len(coordinates) < 2:
+        raise RoutePlanError("O Google Maps não retornou geometria suficiente para desenhar o trajeto.")
+    try:
+        duration_s = float(str(route.get("duration", "0s")).rstrip("s"))
+    except ValueError:
+        duration_s = 0.0
+    return {"legs": [{"coordinates": coordinates, "steps": steps,
+                      "distance": float(route.get("distanceMeters", 0)), "duration": duration_s}],
+            "waypoints": []}
 
 
 class RoutePlanError(Exception):
@@ -164,6 +277,67 @@ def _street_key(name):
     value = re.sub(r"\b(dr)\b", "doutor", value)
     value = re.sub(r"[^a-z0-9]+", " ", value).strip()
     return value
+
+
+def _project_onto_segment(lon, lat, a, b):
+    """Projeta um ponto [lon, lat] no segmento a-b; retorna t, ponto e afastamento em metros."""
+    scale_x = 111320.0 * math.cos(math.radians(lat))
+    scale_y = 110574.0
+    ax, ay = (a[0] - lon) * scale_x, (a[1] - lat) * scale_y
+    bx, by = (b[0] - lon) * scale_x, (b[1] - lat) * scale_y
+    dx, dy = bx - ax, by - ay
+    denom = dx * dx + dy * dy
+    t = 0.0 if denom == 0 else min(1.0, max(0.0, -(ax * dx + ay * dy) / denom))
+    x, y = ax + t * dx, ay + t * dy
+    return t, (lon + x / scale_x, lat + y / scale_y), math.hypot(x, y)
+
+
+def _closest_on_geometry(lon, lat, coordinates):
+    """Retorna projeção mais próxima no traçado e a distância acumulada até ela."""
+    best, distance_before = None, 0.0
+    for index, (a, b) in enumerate(zip(coordinates, coordinates[1:])):
+        t, point, offset = _project_onto_segment(lon, lat, a, b)
+        length = haversine_m(a[1], a[0], b[1], b[0])
+        candidate = (offset, distance_before + length * t, index, t, point)
+        if best is None or candidate[0] < best[0]:
+            best = candidate
+        distance_before += length
+    return best
+
+
+def _semaphore_events(road, semaphores):
+    """Seleciona só semáforos próximos da geometria viária recomendada."""
+    coordinates = road["coordinates"]
+    route_length = sum(haversine_m(a[1], a[0], b[1], b[0])
+                       for a, b in zip(coordinates, coordinates[1:]))
+    events = []
+    for sem in semaphores.values():
+        projected = _closest_on_geometry(sem["lon"], sem["lat"], coordinates)
+        if not projected or projected[0] > MAX_SIGNAL_ROUTE_OFFSET_M:
+            continue
+        _, along, segment_index, fraction, point = projected
+        # Um semáforo no ponto de partida ou destino não é uma passagem futura.
+        if along < 5.0 or route_length - along < 5.0:
+            continue
+
+        principal = _street_key(sem.get("via_principal"))
+        transversal = _street_key(sem.get("via_transversal"))
+        nearest_step = None
+        for step in road.get("steps", []):
+            step_projection = _closest_on_geometry(sem["lon"], sem["lat"], step["coordinates"])
+            if step_projection and (nearest_step is None or step_projection[0] < nearest_step[0]):
+                nearest_step = (step_projection[0], _street_key(step.get("name")))
+        step_name = nearest_step[1] if nearest_step else ""
+        on_transversal = bool(transversal and transversal in step_name)
+        on_principal = bool(principal and principal in step_name)
+        if on_transversal and not on_principal:
+            via = "TRANSVERSAL"
+        else:
+            via = "PRINCIPAL"
+        events.append({"semaforo": sem, "segmento": segment_index, "fracao": fraction,
+                       "lon": point[0], "lat": point[1], "via": via})
+    events.sort(key=lambda event: (event["segmento"], event["fracao"], event["semaforo"]["id"]))
+    return events
 
 
 def _local_connectors(graph, local, semaphores):
@@ -284,33 +458,18 @@ def _shortest(world, graph, start, target, depart_offset=0.0):
 def _build_leg(world, origin, destination, call_id=None, depart_offset=0.0):
     locations = {l["id"]: l for l in world.db.list_locais()}
     if destination["id"] not in locations or not origin.get("id"):
-        raise RoutePlanError("Origem ou destino não encontrado.", 404)
-    virtual_origin = origin["id"] not in locations
-    graph, semaphores, locations = _network(world)
-    start, end = _local_node(origin["id"]), _local_node(destination["id"])
-    if virtual_origin:
-        locations[origin["id"]] = origin
-        _local_connectors(graph, origin, semaphores)
-    for node in (start, end):
-        graph.setdefault(node, [])
-    path, duration = _shortest(world, graph, start, end, depart_offset)
-
-    anchor_points = []
-    for node, edge in path:
-        if node.startswith("S:"):
-            source = semaphores[node]
-            kind, ident, name = "semaforo", source["id"], source.get("nome") or source["id"]
-            via = edge["via"] if edge else "PRINCIPAL"
-        else:
-            ident = node[2:]
-            source = locations[ident]
-            kind = "chamado" if ident == call_id else "local"
-            name, via = source["nome"], None
-        anchor_points.append({"kind": kind, "id": ident, "nome": name, "lat": source["lat"],
-                              "lon": source["lon"], "georef": source.get("georef", "FICTICIO"),
-                              "via": via})
-
-    road_legs = _road_legs(anchor_points)
+        raise RoutePlanError("Origem ou destino n\u00e3o encontrado.", 404)
+    anchor_points = [
+        {**origin, "kind": "chamado" if origin["id"] == call_id else "local", "via": None},
+        {**destination, "kind": "chamado" if destination["id"] == call_id else "local", "via": None},
+    ]
+    # Route only between origin and destination. Signals are not waypoints;
+    # include them in the simulation only when the chosen path passes nearby.
+    road_route = _road_legs(anchor_points)
+    if len(road_route["legs"]) != 1:
+        raise RoutePlanError("O roteador retornou um trajeto incompleto entre origem e destino.")
+    road = road_route["legs"][0]
+    events = _semaphore_events(road, world.semaforos)
     trajeto, stops, total_m = [], [], 0.0
 
     def append_point(point, distance):
@@ -326,36 +485,53 @@ def _build_leg(world, origin, destination, call_id=None, depart_offset=0.0):
     append_point(anchor_points[0], 0.0)
     duration = 0.0
     speed = C.DEFAULT_CRUISE_KMH / 3.6
-    for i, road in enumerate(road_legs, start=1):
-        coords = road["coordinates"]
-        raw_distances = [haversine_m(coords[j - 1][1], coords[j - 1][0], coords[j][1], coords[j][0])
-                         for j in range(1, len(coords))]
-        raw_total = sum(raw_distances)
-        scale = road["distance"] / raw_total if raw_total > 0 else 1.0
-        for j, (lon, lat) in enumerate(coords):
-            if j == 0:
-                previous = trajeto[-1]
-                distance = haversine_m(previous["lat"], previous["lon"], lat, lon)
-            else:
-                distance = raw_distances[j - 1] * scale
-            append_point({"kind": "via", "id": f"OSM-{i}-{j}", "nome": "Via mapeada",
-                          "lat": lat, "lon": lon, "georef": "APROXIMADO", "via": None}, distance)
-            duration += distance / speed
+    def travel_duration(distance):
+        if road.get("duration") and road.get("distance"):
+            return float(distance) * road["duration"] / road["distance"]
+        return float(distance) / speed
+    coords = road["coordinates"]
+    raw_distances = [haversine_m(coords[i - 1][1], coords[i - 1][0], coords[i][1], coords[i][0])
+                     for i in range(1, len(coords))]
+    raw_total = sum(raw_distances)
+    scale = road["distance"] / raw_total if raw_total > 0 else 1.0
+    first = coords[0]
+    connector = haversine_m(anchor_points[0]["lat"], anchor_points[0]["lon"], first[1], first[0])
+    append_point({"kind": "via", "id": "MAP-0", "nome": "Via mapeada", "lat": first[1], "lon": first[0],
+                  "georef": "APROXIMADO", "via": None}, connector)
+    duration += connector / speed
 
-        endpoint = anchor_points[i]
-        last = trajeto[-1]
-        connector = haversine_m(last["lat"], last["lon"], endpoint["lat"], endpoint["lon"])
-        append_point(endpoint, connector)
-        duration += connector / speed
-        if endpoint["kind"] == "semaforo":
-            wait = _signal_wait(world, endpoint["id"], endpoint["via"], depart_offset + duration)
-            duration += wait
+    events_by_segment = {}
+    for event in events:
+        events_by_segment.setdefault(event["segmento"], []).append(event)
+    for i, (a, b) in enumerate(zip(coords, coords[1:])):
+        segment_distance = raw_distances[i] * scale
+        covered = 0.0
+        for event in events_by_segment.get(i, []):
+            fraction = max(covered, min(1.0, event["fracao"]))
+            distance = (fraction - covered) * segment_distance
+            sem = event["semaforo"]
+            append_point({"kind": "semaforo", "id": sem["id"], "nome": sem.get("nome") or sem["id"],
+                          "lat": event["lat"], "lon": event["lon"], "georef": sem.get("georef", "FICTICIO"),
+                          "via": event["via"]}, distance)
+            duration += travel_duration(distance)
+            duration += _signal_wait(world, sem["id"], event["via"], depart_offset + duration)
+            covered = fraction
+        distance = (1.0 - covered) * segment_distance
+        append_point({"kind": "via", "id": f"MAP-{i + 1}", "nome": "Via mapeada", "lat": b[1], "lon": b[0],
+                      "georef": "APROXIMADO", "via": None}, distance)
+        duration += travel_duration(distance)
+
+    endpoint = anchor_points[1]
+    last = trajeto[-1]
+    connector = haversine_m(last["lat"], last["lon"], endpoint["lat"], endpoint["lon"])
+    append_point(endpoint, connector)
+    duration += connector / speed
     if (len(trajeto) < 2 or total_m < 10) and origin["id"] != destination["id"]:
-        raise RoutePlanError("O trajeto calculado é curto demais ou não possui cruzamentos conectados.")
+        raise RoutePlanError("O trajeto calculado \u00e9 curto demais.")
 
-    route = {
-        "id": "AUTO-" + uuid.uuid4().hex[:12].upper(),
-        "nome": f"{origin['nome']} → {destination['nome']}",
+    return {
+        "id": "AUTO-" + uuid.uuid4().hex[:12].upper(), "provedor_rotas": C.ROUTING_PROVIDER,
+        "nome": f"{origin['nome']} \u2192 {destination['nome']}",
         "origem_id": origin["id"], "destino_id": destination["id"], "origem": origin, "destino": destination,
         "paradas": stops, "trajeto": trajeto,
         "distancia_final_m": trajeto[-1]["distancia_anterior_m"], "distancia_total_m": round(total_m, 1),
@@ -363,8 +539,6 @@ def _build_leg(world, origin, destination, call_id=None, depart_offset=0.0):
         "georef": ("REAL" if all(p["georef"] == "REAL" for p in trajeto) else
                    "APROXIMADO" if any(p["georef"] == "APROXIMADO" for p in trajeto) else "FICTICIO"),
     }
-    return route
-
 
 def plan_to_call(world, call_id):
     locations = {l["id"]: l for l in world.db.list_locais()}

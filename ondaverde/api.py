@@ -5,6 +5,7 @@ import queue
 import re
 import threading
 import time
+import uuid
 from functools import wraps
 
 from flask import Blueprint, Response, current_app, jsonify, request, session, stream_with_context
@@ -20,6 +21,7 @@ TIPOS_AMB = ("USA", "USB", "MOTO", "OUTRO")
 KNOWN_EVENT_TYPES = [
     "SISTEMA_INICIADO", "SISTEMA_EMERGENCIA", "SISTEMA_NORMAL", "AMBULANCIA_CADASTRADA", "AMBULANCIA_EDITADA",
     "AMBULANCIA_EXCLUIDA", "ATENDIMENTO_INICIADO", "DESLOCAMENTO_INICIADO", "DESLOCAMENTO_PAUSADO",
+    "CHAMADO_ENVIADO", "CHAMADO_ACEITO", "CHAMADO_RECUSADO", "ROTA_NAO_CALCULADA",
     "DESLOCAMENTO_RETOMADO", "VELOCIDADE_ALTERADA", "PARADA_SIMULADA", "ETA_RECALCULADO", "PRIORIDADE_CONCEDIDA",
     "PRIORIDADE_RECUSADA", "SEMAFORO_VERDE", "SEMAFORO_AMARELO", "SEMAFORO_VERMELHO", "PASSAGEM", "JANELA_PERDIDA",
     "CHEGADA_AO_CHAMADO", "DESTINO_HOSPITAL_DEFINIDO", "ROTA_RECALCULADA",
@@ -207,6 +209,14 @@ def me():
     return jsonify(_me())
 
 
+@bp.get("/maps/config")
+@login_required()
+def maps_config():
+    if not C.GOOGLE_MAPS_JS_API_KEY:
+        raise WorldError("Configure GOOGLE_MAPS_JS_API_KEY para carregar o Google Maps.", 503)
+    return jsonify({"api_key": C.GOOGLE_MAPS_JS_API_KEY})
+
+
 # ===================================================== estado em tempo real
 def _only():
     return session.get("ambulancia") if session.get("papel") == "EQUIPE" else None
@@ -366,7 +376,7 @@ def amb_delete(codigo):
 @bp.get("/locais")
 @login_required()
 def locais_list():
-    return jsonify(ctx().db.list_locais())
+    return jsonify(ctx().db.list_locais(include_chamados=False))
 
 
 def _georef(d, default="FICTICIO"):
@@ -516,7 +526,8 @@ def rotas_automatica():
         raise WorldError("Informe o local do chamado.")
     route = ctx().world.calculate_route(call_id)
     route["sugestao_adaptativa"] = True
-    route["criterio_sugestao"] = "vias cadastradas nos semáforos, distância estimada e fase atual dos sinais"
+    route["criterio_sugestao"] = ("Google Routes API: TRAFFIC_AWARE_OPTIMAL, com trânsito atual quando disponível"
+                                  if route.get("provedor_rotas") == "google" else "OSRM: perfil de menor tempo estimado")
     return jsonify(route)
 
 
@@ -596,6 +607,99 @@ def rotas_delete(rid):
 
 
 # ========================================================== atendimentos
+@bp.get("/chamados")
+@login_required()
+def chamados_list():
+    amb = session.get("ambulancia") if session["papel"] == "EQUIPE" else request.args.get("ambulancia")
+    return jsonify(ctx().db.list_chamados(amb))
+
+
+@bp.post("/chamados")
+@login_required("ADMIN")
+def chamado_create():
+    c, d = ctx(), body()
+    codigo = _s(d, "ambulancia", 20).strip().upper()
+    local_id = str(d.get("local_id") or "").strip()
+    address = str(d.get("endereco") or "").strip()
+    custom_point = "lat" in d or "lon" in d or bool(address)
+    if custom_point and ("lat" not in d or "lon" not in d):
+        raise WorldError("Marque o ponto do chamado no mapa para calcular a rota.")
+    if custom_point and not address:
+        raise WorldError("Informe o endereço ou uma referência para a equipe.")
+    if len(address) > 160:
+        raise WorldError("O endereço deve ter no máximo 160 caracteres.")
+    nivel = _s(d, "nivel", 12, required=False, default="ALTA").upper()
+    cenario = _s(d, "cenario", 20, required=False, default="COM_ONDA_VERDE").upper()
+    if not c.db.get_ambulancia(codigo):
+        raise WorldError("Ambulância não encontrada ou inativa.", 404)
+    if nivel not in ("CRITICA", "ALTA", "MEDIA") or cenario not in ("COM_ONDA_VERDE", "SEM_ONDA_VERDE"):
+        raise WorldError("Prioridade ou cenário inválido.")
+    if any(v.codigo == codigo for v in c.world.vehicles.values()):
+        raise WorldError("A ambulância já está em atendimento.", 409)
+    if c.db.query_one("SELECT 1 FROM chamados WHERE ambulancia=? AND status IN ('PENDENTE','ACEITANDO')", (codigo,)):
+        raise WorldError("Esta ambulância já tem um chamado aguardando resposta.", 409)
+    local = None
+    if custom_point:
+        local_id = "CH-" + uuid.uuid4().hex[:12].upper()
+        lat, lon = _num(d, "lat", -90, 90), _num(d, "lon", -180, 180)
+        c.db.save_local(local_id, address, "CHAMADO", lat, lon, georef="REAL")
+        local = c.db.get_local(local_id)
+    else:
+        local = c.db.get_local(local_id)
+        if not local or local["tipo"] == "BASE" or local["tipo"] == "CHAMADO":
+            raise WorldError("Selecione um local cadastrado ou informe endereço e ponto no mapa.")
+    try:
+        with c.db.transaction():
+            if c.db.query_one("SELECT 1 FROM chamados WHERE ambulancia=? AND status IN ('PENDENTE','ACEITANDO')", (codigo,)):
+                raise WorldError("Esta ambulância já tem um chamado aguardando resposta.", 409)
+            cid = c.db.create_chamado({"ambulancia": codigo, "local_id": local_id, "nivel": nivel,
+                                       "cenario": cenario, "criado_por": session["usuario"]})
+    except Exception:
+        if custom_point:
+            c.db.delete_local(local_id)
+        raise
+    c.world.emit("CHAMADO_ENVIADO", f"Chamado #{cid} enviado para {codigo}: {local['nome']}, prioridade {nivel.lower()}.",
+                 "ALERTA" if nivel == "CRITICA" else "INFO", amb=codigo)
+    return jsonify(c.db.get_chamado(cid)), 201
+
+
+@bp.post("/chamados/<int:cid>/<acao>")
+@login_required()
+def chamado_action(cid, acao):
+    c = ctx(); chamado = c.db.get_chamado(cid)
+    if not chamado:
+        raise WorldError("Chamado não encontrado.", 404)
+    _own_or_admin(chamado["ambulancia"])
+    if chamado["status"] != "PENDENTE":
+        raise WorldError("Este chamado já foi respondido.", 409)
+    if acao == "recusar":
+        if session["papel"] != "EQUIPE":
+            raise WorldError("Somente a equipe pode recusar o chamado.", 403)
+        if not c.db.set_chamado_status(cid, "RECUSADO"):
+            raise WorldError("Este chamado já foi respondido.", 409)
+        c.world.emit("CHAMADO_RECUSADO", f"{chamado['ambulancia']} recusou o chamado #{cid} ({chamado['local_nome']}).", "ALERTA", amb=chamado["ambulancia"])
+        return jsonify({"ok": True, "status": "RECUSADO"})
+    if acao != "aceitar":
+        raise WorldError("Ação desconhecida.", 404)
+    if any(v.codigo == chamado["ambulancia"] for v in c.world.vehicles.values()):
+        raise WorldError("A ambulância já está em atendimento.", 409)
+    if not c.db.set_chamado_status(cid, "ACEITANDO"):
+        raise WorldError("Este chamado já foi respondido.", 409)
+    try:
+        aid, route = c.world.start_atendimento_automatico(chamado["ambulancia"], chamado["local_id"],
+            chamado["cenario"], chamado["nivel"], iniciado_por="equipe " + session["usuario"])
+        c.db.set_chamado_status(cid, "ACEITO", aid, expected="ACEITANDO")
+    except Exception:
+        c.db.set_chamado_status(cid, "PENDENTE", expected="ACEITANDO")
+        c.world.emit("ROTA_NAO_CALCULADA", f"Não foi possível calcular a rota do chamado #{cid} para {chamado['ambulancia']}.",
+                     "ERRO", amb=chamado["ambulancia"])
+        raise
+    c.world.emit("CHAMADO_ACEITO", f"{chamado['ambulancia']} aceitou o chamado #{cid} e iniciou o deslocamento.",
+                 "INFO", amb=chamado["ambulancia"], atend=aid)
+    return jsonify({"ok": True, "status": "ACEITO", "id": aid, "rota_nome": route["nome"],
+                    "distancia_total_m": route["distancia_total_m"], "tempo_estimado_s": route["tempo_estimado_s"]})
+
+
 def _own_or_admin(codigo):
     if session["papel"] == "EQUIPE" and session["ambulancia"] != codigo:
         raise WorldError("Esta ambulância não pertence ao seu acesso.", 403)
@@ -605,6 +709,8 @@ def _own_or_admin(codigo):
 @login_required()
 def at_start():
     c, d = ctx(), body()
+    if session["papel"] == "EQUIPE":
+        raise WorldError("A equipe deve iniciar o deslocamento aceitando um chamado da central.", 403)
     if "velocidade_kmh" in d:
         raise WorldError("A velocidade do atendimento é informada pelo sensor simulado.")
     codigo = str(d.get("ambulancia", session.get("ambulancia") or "")).strip().upper()

@@ -16,7 +16,7 @@ precisou parar.
   verde mínimo, retenção máxima e coordenação entre os cruzamentos de uma mesma rota.
 - **Onda verde adaptativa:** ETA recalculado a cada passo, janelas de passagem, política para ambulâncias simultâneas,
   registro de janelas perdidas, encerramento da prioridade a cada passagem.
-- **Central de monitoramento:** indicadores, mapa (Leaflet com tiles CARTO e dados OpenStreetMap, com modo esquemático offline), semáforos ao vivo,
+- **Central de monitoramento:** indicadores, Google Maps, semáforos ao vivo,
   atendimentos em andamento e **todos os acontecimentos em tempo real** com filtros.
 - **Painel da ambulância** (interface separada): rota, posição, velocidade, ETA, próximos cruzamentos e situação da onda verde.
 - **Cadastros:** ambulâncias (identificador digital + PIN), cruzamentos e tempos de fase, locais, rotas.
@@ -25,9 +25,8 @@ precisou parar.
 
 ## Tecnologias
 
-Python 3.10+ · Flask · SQLite · Server-Sent Events (tempo real) · HTML/CSS/JavaScript puro · Leaflet + OpenStreetMap ·
-Chart.js · ReportLab + Matplotlib (PDF) · pytest + Playwright (testes). Leaflet e Chart.js vêm embutidos
-(`ondaverde/static/vendor`): a aplicação funciona sem internet (só os *tiles* CARTO do mapa precisam dela).
+Python 3.10+ · Flask · SQLite · Server-Sent Events (tempo real) · HTML/CSS/JavaScript puro · Google Maps Platform ·
+Chart.js · ReportLab + Matplotlib (PDF) · pytest + Playwright (testes). Chart.js vem embutido (`ondaverde/static/vendor`).
 
 ## Arquitetura (resumo)
 
@@ -53,7 +52,8 @@ pip install -r requirements.txt                          # execução (Flask, Re
 
 ## Configuração
 
-Copie `.env.example` para `.env` (opcional). Principais variáveis (todas têm padrão seguro para uso local):
+Copie `.env.example` para `.env`. O Google Maps é o provedor padrão; configure as duas chaves abaixo antes de abrir a central.
+Principais variáveis:
 
 | Variável | Padrão | Função |
 |---|---|---|
@@ -64,6 +64,13 @@ Copie `.env.example` para `.env` (opcional). Principais variáveis (todas têm p
 | `ONDA_VERDE_SECRET` | gerada em `data/secret.key` | chave de assinatura das sessões |
 | `ONDA_VERDE_COOKIE_SECURE` | `0` | `1` se servir por HTTPS |
 | `ONDA_VERDE_RETENTION_DAYS` | `0` | `0` = **nunca apagar** registros; `N` apaga só o ciclo ocioso mais antigo que N dias |
+| `GOOGLE_MAPS_ROUTES_API_KEY` | — | chave privada no servidor; habilite Routes API e faturamento no Google Cloud |
+| `GOOGLE_MAPS_JS_API_KEY` | — | chave da página; restrinja por HTTP referrer e à Maps JavaScript API |
+| `ONDA_VERDE_ROUTING_PROVIDER` | `google` | `google` usa `TRAFFIC_AWARE_OPTIMAL`; `osrm` é alternativa sem dados de tráfego Google |
+
+Configure as duas chaves no arquivo `.env` (copiado de `.env.example`). Restrinja a chave Routes API à Routes API e a chave
+do navegador à Maps JavaScript API e aos domínios que servirão a aplicação. A API Google requer um projeto com faturamento
+habilitado; consulte os limites e preços do Google Maps Platform antes de uso contínuo.
 
 ## Execução
 
@@ -88,13 +95,13 @@ em uso. Senhas e PINs são guardados apenas como *hash*. Em `production` essas c
 
 ## Como iniciar uma ocorrência
 
-1. Entre como `admin` → **Central de monitoramento** → cartão **Novo atendimento**.
-2. Escolha a ambulância e o **local do chamado**. A base é definida pelo cadastro do tipo `BASE`; o sistema escolhe os
-   cruzamentos candidatos e consulta o roteador de ruas OpenStreetMap/OSRM para desenhar e simular o caminho sobre as vias.
-3. Defina emergência (crítica/alta/média) e cenário (COM/SEM onda verde) → **Iniciar atendimento**. A ambulância sai da base e
-   segue ao chamado. Quando chegar, escolha entre **UPA** e **Santa Casa de Caridade**; o sistema calcula a continuação mais
-   rápida. A velocidade exibida vem de um sensor simulado, que lê a velocidade instantânea calculada para a ambulância.
-   (A equipe também pode iniciar a própria ocorrência no painel da ambulância, entrando com identificador + PIN.)
+1. Entre como `admin` → **Central de monitoramento** → cartão **Enviar chamado à ambulância**.
+2. Selecione a ambulância e o local cadastrado ou informe endereço e marque o ponto no Google Maps. A base é definida pelo
+   cadastro do tipo `BASE`; o Google Routes calcula a rota com `TRAFFIC_AWARE_OPTIMAL`. Os semáforos não são paradas obrigatórias.
+3. Defina emergência (crítica/alta/média) e cenário (COM/SEM onda verde) → **Enviar chamado**. A equipe aceita o chamado no
+   painel da ambulância; então o percurso é calculado e iniciado. A ambulância sai da base e segue ao chamado. Quando chegar,
+   escolha entre **UPA** e **Santa Casa de Caridade**; o sistema calcula a continuação mais rápida. A velocidade exibida vem de
+   um sensor simulado, que lê a velocidade instantânea calculada para a ambulância.
 4. Acompanhe no mapa, nos semáforos e nos eventos. Use 2x/5x/10x para acelerar; **Pausar** e **Parada simulada**
    recalculam ETA e janelas na hora.
 
@@ -113,8 +120,8 @@ mesma via compartilha o verde; vias diferentes disputam por **nível de emergên
 A ambulância tem cinemática (aceleração 2,5 m/s², frenagem 3 m/s², emergência 6 m/s²) e, a cada passo, lê a **luz real do
 motor de fases** na via por onde chega: segue no verde, para na faixa de retenção no vermelho (e retoma quando abre), decide
 parar ou atravessar no amarelo conforme a distância de frenagem. O movimento é interpolado sobre a geometria viária retornada
-pelo OSRM, passando pelos cruzamentos usados para a onda verde. Não há GPS: posição, velocidade, distância percorrida/restante
-e ETA são calculados pelo simulador e enviados ao vivo para as duas interfaces.
+pelo Google Routes, passando pelos semáforos que ficam junto ao caminho calculado. Eles podem coordenar a onda verde, mas não desviam a
+ambulância. Não há GPS: posição, velocidade, distância percorrida/restante e ETA são calculados pelo simulador e enviados ao vivo.
 
 ## Como visualizar resultados
 
@@ -128,14 +135,15 @@ executadas. Números de referência e definições das métricas: [`docs/ALGORIT
 - Os nove cruzamentos do seed usam nomes de locais semaforizados documentados em Bagé, mas suas coordenadas são **aproximadas**
   a partir de referências públicas próximas. A interface identifica essa condição com `APROXIMADO`; base, hospitais e ocorrência
   continuam sendo pontos de demonstração `FICTÍCIO`.
-- As rotas cadastradas não determinam o caminho do atendimento. A sugestão é calculada para cada trecho e pode ser atualizada
-  manualmente a partir da posição atual quando a equipe recebe informação de mudança. O sistema usa os cruzamentos cadastrados
-  e pede ao OSRM uma geometria que acompanha as ruas do OpenStreetMap entre eles.
-- A aplicação não recebe automaticamente dados de trânsito, acidentes, bloqueios ou obras. Essas mudanças precisam ser
-  comunicadas à equipe, e a equipe pode atualizar a sugestão. O mapa de ruas é dado cartográfico, sem trânsito ao vivo; o
-  deslocamento e os semáforos continuam simulados.
-- O roteador recebe as coordenadas de origem, destino e cruzamentos. Configure `ONDA_VERDE_ROUTING_URL` para apontar a uma
-  instância OSRM própria; sem conexão com o serviço, uma nova sugestão é recusada em vez de desenhar atalhos em linha reta.
+- As rotas cadastradas não determinam o caminho do atendimento. Para cada trecho, o Google Routes API calcula o caminho com
+  `TRAFFIC_AWARE_OPTIMAL`, que usa trânsito atual quando disponível; semáforos não são paradas obrigatórias. A onda verde considera apenas os semáforos
+  encontrados junto à geometria escolhida. A equipe pode recalcular a sugestão a partir da posição atual.
+- O trânsito do Google influencia a rota e a duração prevista quando há dados disponíveis. O simulador não modela
+  congestionamentos na velocidade do veículo; aceleração, deslocamento e semáforos continuam simulados. Incidentes e bloqueios
+  específicos ainda podem exigir atualização manual da equipe.
+- O serviço recebe as coordenadas de origem e destino. O modo Google exige `GOOGLE_MAPS_ROUTES_API_KEY` e conexão. Como
+  alternativa, `ONDA_VERDE_ROUTING_PROVIDER=osrm` usa a URL configurada em `ONDA_VERDE_ROUTING_URL`, sem dados de trânsito
+  Google. Se o roteador configurado estiver indisponível, uma nova rota é recusada em vez de desenhar atalhos em linha reta.
 - A Prefeitura divulgou cruzamentos para implantação no Centro e a instalação concluída de três semáforos adicionais; as
   referências estão nos comunicados de [implantação no Centro](https://www.bage.rs.gov.br/noticias/municipio-comprara-seis-semaforos-de-ultima-geracao-para-area-central)
   e [instalação dos três pontos](https://www.jornalminuano.com.br/noticia/2025/03/09/instalacao-de-semaforos-em-tres-cruzamentos-da-cidade-e-concluida).
@@ -146,8 +154,8 @@ executadas. Números de referência e definições das métricas: [`docs/ALGORIT
   3. *Rotas*: monte a rota (ordem dos cruzamentos, via de chegada, **Sugerir distâncias pelo mapa**; ajuste se a rua for curva).
   Uma rota só é exibida como **real** se origem, destino e **todos** os cruzamentos forem reais; o movimento e os semáforos
   continuam simulados. Rotas de experimento salvas manualmente preservam suas distâncias cadastradas.
-- Sem internet o mapa de fundo não carrega; aparece um fundo esquemático. Para iniciar um novo atendimento ou recalcular uma
-  sugestão, o servidor precisa alcançar o roteador configurado (ou uma instância OSRM local).
+- O mapa e o roteador Google precisam de conexão. Para iniciar um atendimento, o servidor também precisa alcançar o serviço
+  de rotas configurado.
 
 ## Testes
 
@@ -166,7 +174,7 @@ run.py  .env.example  requirements.txt  requirements-dev.txt  pytest.ini
 ondaverde/   phase_engine.py  wave.py  vehicle.py  world.py  geo.py        núcleo (algoritmos e simulação)
              database.py  recorder.py  metrics.py  experiments.py  reports.py  seed.py   dados e resultados
              api.py  app.py  config.py                                       servidor, API, segurança
-             static/  (login, central, painel da ambulância; vendor/ = Leaflet e Chart.js)
+             static/  (login, central, painel da ambulância; vendor/ = Chart.js)
 tests/       117 testes · docs/  ARQUITETURA · ALGORITMOS · TESTES · AUDITORIA
 ```
 

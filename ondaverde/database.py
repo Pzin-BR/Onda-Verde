@@ -20,7 +20,7 @@ from contextlib import contextmanager
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (chave TEXT PRIMARY KEY, valor TEXT);
@@ -64,6 +64,14 @@ CREATE TABLE IF NOT EXISTS atendimentos (
     ondas_cumpridas INTEGER DEFAULT 0, janelas_perdidas INTEGER DEFAULT 0, erro_eta_medio_s REAL,
     erro_eta_abs_medio_s REAL, fator_simulacao REAL DEFAULT 1, parametros_json TEXT,
     FOREIGN KEY(experimento_id) REFERENCES experimentos(id));
+CREATE TABLE IF NOT EXISTS chamados (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, ambulancia TEXT NOT NULL, local_id TEXT NOT NULL,
+    nivel TEXT NOT NULL DEFAULT 'ALTA', cenario TEXT NOT NULL DEFAULT 'COM_ONDA_VERDE',
+    status TEXT NOT NULL DEFAULT 'PENDENTE', criado_por TEXT NOT NULL, criado_em TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL, atendimento_id INTEGER,
+    FOREIGN KEY(ambulancia) REFERENCES ambulancias(codigo), FOREIGN KEY(local_id) REFERENCES locais(id),
+    FOREIGN KEY(atendimento_id) REFERENCES atendimentos(id));
+CREATE INDEX IF NOT EXISTS ix_chamados_amb_status ON chamados(ambulancia, status);
 CREATE INDEX IF NOT EXISTS ix_at_status ON atendimentos(status);
 CREATE INDEX IF NOT EXISTS ix_at_exp ON atendimentos(experimento_id);
 CREATE TABLE IF NOT EXISTS telemetria (
@@ -231,8 +239,11 @@ class Database:
         return bool(row and check_password_hash(row["pin_hash"], pin))
 
     # ----------------------------------------------------------------- locais
-    def list_locais(self):
-        return self.query("SELECT * FROM locais ORDER BY nome")
+    def list_locais(self, include_chamados=True):
+        sql = "SELECT * FROM locais"
+        if not include_chamados:
+            sql += " WHERE tipo != 'CHAMADO'"
+        return self.query(sql + " ORDER BY nome")
 
     def get_local(self, lid):
         return self.query_one("SELECT * FROM locais WHERE id = ?", (lid,))
@@ -335,6 +346,29 @@ class Database:
         vals = [d.get(c) for c in cols]
         return self.execute(f"INSERT INTO atendimentos(inicio, {', '.join(cols)}) VALUES(?, {', '.join('?' * len(cols))})",
                             (now_str(), *vals))
+
+    # -------------------------------------------------------------- chamados
+    def create_chamado(self, d):
+        stamp = now_str()
+        return self.execute("INSERT INTO chamados(ambulancia, local_id, nivel, cenario, criado_por, criado_em, atualizado_em) "
+                            "VALUES(?,?,?,?,?,?,?)", (d["ambulancia"], d["local_id"], d["nivel"], d["cenario"],
+                            d["criado_por"], stamp, stamp))
+
+    def get_chamado(self, cid):
+        return self.query_one("SELECT c.*, l.nome AS local_nome FROM chamados c JOIN locais l ON l.id=c.local_id WHERE c.id=?", (cid,))
+
+    def list_chamados(self, ambulancia=None):
+        sql = "SELECT c.*, l.nome AS local_nome FROM chamados c JOIN locais l ON l.id=c.local_id"
+        params = ()
+        if ambulancia:
+            sql += " WHERE c.ambulancia=?"; params = (ambulancia,)
+        return self.query(sql + " ORDER BY CASE c.status WHEN 'PENDENTE' THEN 0 ELSE 1 END, c.criado_em DESC, c.id DESC", params)
+
+    def set_chamado_status(self, cid, status, atendimento_id=None, expected="PENDENTE"):
+        with self._lock:
+            cur = self.conn.execute("UPDATE chamados SET status=?, atendimento_id=COALESCE(?, atendimento_id), atualizado_em=? "
+                                    "WHERE id=? AND status=?", (status, atendimento_id, now_str(), cid, expected))
+            return cur.rowcount
 
     def finish_atendimento(self, aid, fields):
         sets = ", ".join(f"{k} = ?" for k in fields)

@@ -53,9 +53,13 @@ SESSION_HOURS = _f("ONDA_VERDE_SESSION_HOURS", 8)
 ALLOW_DEMO_REMOTE = os.environ.get("ONDA_VERDE_ALLOW_DEMO_REMOTE", "0").lower() in ("1", "true", "yes")
 
 # ---- roteamento viário --------------------------------------------------
-# Serviço compatível com a API HTTP do OSRM. Em produção, configure uma instância própria.
+# Google Maps Routes usa o perfil de tráfego equivalente ao Google Maps.
+ROUTING_PROVIDER = os.environ.get("ONDA_VERDE_ROUTING_PROVIDER", "google").strip().lower()
+GOOGLE_MAPS_ROUTES_API_KEY = os.environ.get("GOOGLE_MAPS_ROUTES_API_KEY", "").strip()
+GOOGLE_MAPS_JS_API_KEY = os.environ.get("GOOGLE_MAPS_JS_API_KEY", "").strip()
+# OSRM continua disponível como roteador alternativo configurável.
 ROUTING_BASE_URL = os.environ.get("ONDA_VERDE_ROUTING_URL", "https://router.project-osrm.org").rstrip("/")
-ROUTING_TIMEOUT_S = _f("ONDA_VERDE_ROUTING_TIMEOUT_S", 5.0)
+ROUTING_TIMEOUT_S = _f("ONDA_VERDE_ROUTING_TIMEOUT_S", 15.0)
 
 # ---- simulação -----------------------------------------------------------
 STEP_S = 0.1                 # passo da simulação (s de tempo simulado)

@@ -3,8 +3,7 @@
 Dados de DEMONSTRAÇÃO (cadastros iniciais). Todos são gravados com demo=1 e aparecem na interface com o
 selo "DEMO". São apenas cadastros: nenhum resultado, atendimento ou métrica é criado de antemão.
 
-Os cruzamentos abaixo correspondem a locais semaforizados divulgados para Bagé/RS. As coordenadas são aproximações
-de referências públicas próximas; não são levantamento municipal nem posições conferidas em campo.
+Os cruzamentos abaixo usam as coordenadas informadas para os pontos reais pelo administrador do projeto.
 """
 from . import config as C
 from .geo import haversine_m
@@ -16,23 +15,33 @@ LOCAIS = [
     ("OCOR1", "Ocorrência — Bairro Norte", "OCORRENCIA", -31.3270, -54.1090),
 ]
 
-# id, nome do cruzamento, lat/lon aproximados, vias principal/transversal, deslocamento do ciclo (s)
+# id, nome do cruzamento, latitude/longitude, vias principal/transversal, deslocamento do ciclo (s)
 # Cruzamentos divulgados pela Prefeitura e pela imprensa local:
 # https://www.bage.rs.gov.br/noticias/municipio-comprara-seis-semaforos-de-ultima-geracao-para-area-central
 # https://www.bage.rs.gov.br/noticias/ssm-finaliza-instalacao-de-semaforos-e-sinalizacao-em-tres-novos-pontos
 # https://www.jornalminuano.com.br/noticia/2024/08/30/esquina-da-salgado-filho-com-osorio-passa-a-contar-com-semaforo
 SEMAFOROS = [
-    ("S1", "Av. Sete de Setembro x Rua General Neto", -31.3306, -54.1053, "Av. Sete de Setembro", "Rua General Neto", 0),
-    ("S2", "Av. Sete de Setembro x Rua Ismael Soares", -31.3294, -54.1044, "Av. Sete de Setembro", "Rua Ismael Soares", 17),
-    ("S3", "Av. Sete de Setembro x Rua Félix da Cunha", -31.3282, -54.1035, "Av. Sete de Setembro", "Rua Félix da Cunha", 36),
-    ("S4", "Av. Marechal Floriano x Av. General Neto", -31.3298, -54.1035, "Av. Marechal Floriano", "Av. General Neto", 8),
-    ("S5", "Av. General Osório x Av. Juvêncio Lemos", -31.3312, -54.1071, "Av. General Osório", "Av. Juvêncio Lemos", 29),
-    ("S6", "Av. General Osório x Rua José Otávio", -31.3294, -54.1073, "Av. General Osório", "Rua José Otávio", 44),
-    ("S7", "Av. General Osório x Rua Alan Kardec", -31.3225, -54.1090, "Av. General Osório", "Rua Alan Kardec", 12),
-    ("S8", "Av. Marechal Floriano x Rua Venâncio Aires", -31.3173, -54.1055, "Av. Marechal Floriano", "Rua Venâncio Aires", 31),
-    ("S9", "Av. Marechal Floriano x Rua Tenente Pedro Fagundes de Oliveira", -31.3190, -54.1060,
-     "Av. Marechal Floriano", "Rua Tenente Pedro Fagundes de Oliveira", 5),
+    ("S1", "Av. Sete de Setembro x R. Gen. Neto", -31.330770, -54.105552, "Av. Sete de Setembro", "R. Gen. Neto", 0),
+    ("S2", "Av. Sete de Setembro x R. Ismael Soares", -31.327801, -54.106008, "Av. Sete de Setembro", "R. Ismael Soares", 17),
+    ("S3", "Av. Sete de Setembro x R. Félix da Cunha", -31.333101, -54.105217, "Av. Sete de Setembro", "R. Félix da Cunha", 36),
+    ("S4", "R. Gen. Neto x Av. Gen Osório", -31.330958, -54.106929, "R. Gen. Neto", "Av. Gen. Osório", 8),
+    ("S5", "R. Gen. Neto x Av. Mal. Floriano", -31.330654, -54.104365, "R. Gen. Neto", "Av. Mal. Floriano", 29),
+    ("S6", "R. Gen. Neto x R. Gen. João Téles", -31.330339, -54.101101, "R. Gen. Neto", "R. Gen. João Téles", 29),
+    ("S7", "R. Félix da Cunha x R. Barão do Triunfo", -31.325286, -54.109386, "R. Félix da Cunha", "R. Barão do Triunfo", 44),
+    ("S8", "Av. Presidente Vargas x R. Gen. João Téles", -31.3245054, -54.1020269, "Av. Presidente Vargas", "R. Gen. João Téles", 12),
+    ("S9", "Av. Av. Presidente Vargas x R. Marechal Floriano", -31.324864, -54.105219, "Av. Presidente Vargas", "R. Marechal Floriano", 31),
+    ("S10", "Av. Tupi Silveira x Av. Presidente Vargas", -31.325013, -54.106482, "Av. Tupi Silveira", "Av. Presidente Vargas", 5),
 ]
+
+# Coordenadas da versão de demonstração anterior. Só são usadas para migrar
+# registros seed que ainda não foram personalizados no cadastro da aplicação.
+LEGACY_SEMAFORO_COORDS = {
+    "S1": (-31.3306, -54.1053), "S2": (-31.3294, -54.1044),
+    "S3": (-31.3282, -54.1035), "S4": (-31.3298, -54.1035),
+    "S5": (-31.3312, -54.1071), "S6": (-31.3294, -54.1073),
+    "S7": (-31.3225, -54.1090), "S8": (-31.3173, -54.1055),
+    "S9": (-31.3190, -54.1060),
+}
 
 # rota: id, nome, origem, destino, [(semáforo, via de chegada)]
 ROTAS = [
@@ -79,7 +88,7 @@ def seed_if_empty(db, demo=None, admin_user=None, admin_password=None):
             db.save_semaforo({"id": sid, "nome": nome, "lat": lat, "lon": lon, "via_principal": vp, "via_transversal": vt,
                               "verde_principal_s": 25, "verde_transversal_s": 18, "amarelo_s": 3, "entrelinha_s": 2,
                               "verde_minimo_s": 8, "retencao_max_s": 45, "deslocamento_s": off,
-                              "georef": "APROXIMADO", "demo": 1})
+                              "georef": "REAL", "demo": 1})
         loc = {l[0]: (l[3], l[4]) for l in LOCAIS}
         sem = {s[0]: (s[2], s[3]) for s in SEMAFOROS}
         for rid, nome, o, d, stops in ROTAS:
@@ -89,15 +98,25 @@ def seed_if_empty(db, demo=None, admin_user=None, admin_password=None):
                 prev = sem[sid]
             db.save_rota(rid, nome, o, d, _d(prev, loc[d]), paradas, demo=1)
     if demo:
-        # Atualiza apenas os nove pontos do seed antigo (IDs S1-S9 e nome ainda igual ao ID).
-        # Cadastros demo que um administrador já personalizou ficam intactos.
+        # Atualiza somente coordenadas legadas ainda intactas; posições editadas
+        # pelo administrador são preservadas. S10 é inserido em bancos seed antigos.
         seeded_ids = {s[0] for s in SEMAFOROS}
         for sid, nome, lat, lon, vp, vt, off in SEMAFOROS:
             row = db.get_semaforo(sid)
-            if row and row.get("demo") and row["nome"] == sid:
+            legacy = LEGACY_SEMAFORO_COORDS.get(sid)
+            ainda_legado = bool(row and legacy and abs(row["lat"] - legacy[0]) < 1e-7
+                                and abs(row["lon"] - legacy[1]) < 1e-7)
+            if row and row.get("demo") and ainda_legado:
                 db.save_semaforo({**row, "nome": nome, "lat": lat, "lon": lon,
                                   "via_principal": vp, "via_transversal": vt,
-                                  "georef": "APROXIMADO"}, create=False)
+                                  "georef": "REAL"}, create=False)
+            elif row is None and db.query_one("SELECT 1 FROM semaforos WHERE demo = 1 LIMIT 1"):
+                db.save_semaforo({"id": sid, "nome": nome, "lat": lat, "lon": lon,
+                                  "via_principal": vp, "via_transversal": vt,
+                                  "verde_principal_s": 25, "verde_transversal_s": 18,
+                                  "amarelo_s": 3, "entrelinha_s": 2, "verde_minimo_s": 8,
+                                  "retencao_max_s": 45, "deslocamento_s": off,
+                                  "georef": "REAL", "demo": 1})
         # Recalcula distâncias das rotas originais de demonstração após mover os pontos.
         loc = {l["id"]: l for l in db.list_locais()}
         sem = {s["id"]: (s["lat"], s["lon"]) for s in db.list_semaforos() if s["id"] in seeded_ids}
