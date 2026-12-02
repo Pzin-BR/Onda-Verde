@@ -117,20 +117,34 @@ def test_caso_reproduzivel_verde_minimo_impede_a_onda_e_a_janela_perdida_e_decla
     assert ev and ev[0]["ambulancia"] == "AMB-01" and "não foi forçado" in ev[0]["descricao"]
 
 
-def test_antecedencia_do_verde_cresce_com_a_velocidade(db, make_world):
-    lead = {}
-    for kmh in (30, 90):
-        w = make_world({s["id"]: 0.0 for s in db.list_semaforos()})
-        w.start_atendimento("AMB-01", "ROTA_A", "COM_ONDA_VERDE", "ALTA", kmh)
-        for _ in range(120):                                   # deixa chegar a ~ 8 s do S1
-            w.step(0.1)
+def test_prazo_da_onda_verde_e_quando_a_ambulancia_chega_a_120m(db, make_world):
+    w = make_world({s["id"]: 0.0 for s in db.list_semaforos()})
+    w.start_atendimento("AMB-01", "ROTA_A", "COM_ONDA_VERDE")
+    v = w.vehicles["AMB-01"]
+    stop = v.geo.stops[0]
+    v.s = stop["s"] - 300
+    v.v = 60 / 3.6
+    target_phase = "P_GREEN" if stop["via"] == "PRINCIPAL" else "T_GREEN"
+    opposing_phase = "T_GREEN" if target_phase == "P_GREEN" else "P_GREEN"
+    x = w.engine.x[stop["id"]]
+    x.phase = opposing_phase
+    x.phase_start = w.t - 5
+
+    w.planner.update(w.t)
+
+    priority = x.priority
+    eta_to_120m = v.eta_to(stop["s"] - 120, w.t)
+    assert priority[1] == pytest.approx(w.t + eta_to_120m)
+    assert priority[3] == pytest.approx(w.t + eta_to_120m)
+
+    for _ in range(120):
+        previous_phase = x.phase
         w.step(0.1)
-        pr = w.engine.x["S2"].priority
-        eta = w.planner.eta_cache[("AMB-01", "S2")]
-        # antecedência total = max(base, v/2a + margem) + crescimento·ETA; isola-se o componente que depende da velocidade
-        lead[kmh] = eta - (pr[1] - w.t) - 0.08 * eta
-    assert lead[90] > lead[30] + 1.5
-    assert lead[90] >= (90 / 3.6) / (2 * 3.0) + 1.0 - 0.2      # >= tempo de decisão de frear + margem
+        if x.phase == target_phase and previous_phase != target_phase:
+            assert stop["s"] - v.s >= 100
+            break
+    else:
+        pytest.fail("A via prioritária não abriu dentro do prazo")
 
 
 # ---- novos eventos exigidos pela central

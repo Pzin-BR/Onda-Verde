@@ -1,11 +1,11 @@
 /* Painel da ambulância: acompanhamento do atendimento e da onda verde. Não altera algoritmos nem controla semáforos. */
 "use strict";
 (async () => {
-  const { $, esc, num, dist, dur, secs, icon, tl, toast, modal, confirmBox, get, post } = OV;
+  const { $, $$, esc, num, dist, dur, secs, icon, tl, toast, modal, confirmBox, get, post } = OV;
   let me;
   try { me = await get("/api/auth/me"); } catch (e) { return; }
   const isAdmin = me.papel === "ADMIN";
-  try { await OV.loadGoogleMaps(); } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  try { await OV.loadMapLibrary(); } catch (e) { $("#app").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   const q = new URLSearchParams(location.search);
   let code = isAdmin ? q.get("amb") : me.ambulancia;
   const [rotas, ambs, locais] = await Promise.all([get("/api/rotas"), get("/api/ambulancias"), get("/api/locais")]);
@@ -83,7 +83,8 @@
         <div class="wave-hero" id="hero"><div id="heroTl"></div><div><div id="heroKick" class="muted" style="font-weight:700;letter-spacing:.06em;font-size:12px;text-transform:uppercase"></div><h2 id="heroTitle"></h2><div id="heroSub" class="muted" style="margin-top:4px"></div>
           <div class="row" style="margin-top:12px;gap:24px"><div><div class="muted" style="font-size:11px;font-weight:700">PRÓXIMO SEMÁFORO</div><div class="big" id="hNext">—</div></div><div><div class="muted" style="font-size:11px;font-weight:700">DISTÂNCIA</div><div class="big"><span id="hDist">—</span></div></div><div><div class="muted" style="font-size:11px;font-weight:700">ETA</div><div class="big"><span id="hEta">—</span></div></div></div>
           <div class="row" style="margin-top:12px" id="hChips"></div></div></div>
-        <section class="card"><div class="mapbox" style="border-color:#1c3326"><div class="map" style="height:430px" id="map"></div><div class="map-badge">Google Maps · conexão necessária</div></div>
+        <section class="card"><div class="mapbox" style="border-color:#1c3326"><div class="map" style="height:430px" id="map"></div><div class="map-badge">Mapa CARTO · conexão necessária</div>
+          <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#f59e0b"></i>Sugestão do atendimento</div></div></div>
           <div class="route-bar" id="rbar"><div class="fill" id="rfill"></div></div></section>
         <section class="card"><header><h2>${icon("light")} Próximos cruzamentos</h2></header><div class="stop-list" id="stops"></div></section>
       </div>
@@ -97,11 +98,12 @@
         <section class="card" id="ctl"><header><h2>Deslocamento</h2></header><div class="row"><button class="btn" id="bPause">${icon("pause", 15)} <span>Pausar</span></button>
           <button class="btn" id="bReplan">Atualizar sugestão</button>
           <button class="btn" id="bStop">Parada simulada</button><button class="btn danger" id="bEnd">${icon("stop", 15)} Encerrar</button></div>
-          <p class="muted" style="font-size:12px;margin:10px 0 0">A sugestão usa os cruzamentos e ciclos cadastrados e pode ser atualizada durante o trajeto. Não há dados de bloqueios ou trânsito em tempo real; o deslocamento e os semáforos são simulados.</p></section>
+          <p class="muted" style="font-size:12px;margin:10px 0 0">A rota mais rápida é calculada sobre as ruas do OpenStreetMap; a espera de semáforo só é considerada quando o caminho passa por ele. Não há dados de bloqueios ou trânsito em tempo real.</p></section>
         <section class="card"><header><h2>${icon("list")} Acontecimentos</h2></header><div class="ev-list" id="evs" style="max-height:300px;border-color:#1c3326"></div></section>
       </div></div>`;
-    map = new OV.OVMap($("#map"), { zoom: 16 });
-    const r = rotas.find(x => x.id === a.rota_id) || a.rota_dinamica; map.setNetwork(r ? [r] : []); map.fitRoute(r); map.routes.clearLayers(); mapRouteKey = `${a.rota_id}|${a.dist_total_m}`;
+    map = new OV.OVMap($("#map"), { zoom: 16 }); map.setLocations(locais, snap ? snap.semaforos : []);
+    const r = a.rota_dinamica || rotas.find(x => x.id === a.rota_id);
+    map.setNetwork([]); map.fitRoute(r); mapRouteKey = `${a.rota_id}|${a.dist_total_m}`;
     // Marcos e ambulância na barra da rota.
     $("#rbar").insertAdjacentHTML("beforeend", `<div class="car" id="rcar">${OV.ambSVG()}</div>`);
     const act = (act, body) => post(`/api/atendimentos/${a.atendimento_id}/${act}`, body).catch(e => toast(e.message, "err"));
@@ -163,8 +165,7 @@
       <div style="text-align:right">${s.passou ? '<span class="chip">passado</span>' : s.preparando ? '<span class="chip amber">preparando</span>' : s.prioridade ? '<span class="chip green">prioridade</span>' : `<span class="chip">${OV.LIGHT_PT[s.luz]}</span>`}${s.passou ? "" : `<div class="muted" style="font-size:11.5px;margin-top:3px">muda em ${num(s.proxima_mudanca_s, 0)} s</div>`}</div></div>`).join("");
     if (update.h !== html) { update.h = html; $("#stops").innerHTML = html; }
     // mapa
-    const route = snap.semaforos.filter(s => a.semaforos.some(x => x.sid === s.id));
-    map.updateSemaforos(route); map.updateAmbulancias([a], a.codigo);
+    map.updateSemaforos(snap.semaforos); map.updateAmbulancias([a], a.codigo);
     const routeKey = `${a.rota_id}|${a.dist_total_m}`;
     if (routeKey !== mapRouteKey) { map.fitRoute(a.rota_dinamica || rotas.find(x => x.id === a.rota_id)); mapRouteKey = routeKey; }
     if (!map.containsPoint(a.lat, a.lon)) map.panTo(a.lat, a.lon);

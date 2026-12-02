@@ -17,18 +17,14 @@ const OV = (() => {
     return data;
   }
   const get = u => api("GET", u), post = (u, b) => api("POST", u, b ?? {}), put = (u, b) => api("PUT", u, b), del = u => api("DELETE", u);
-  let mapsPromise = null;
-  function loadGoogleMaps() {
-    if (window.google && google.maps) return Promise.resolve(google.maps);
-    if (!mapsPromise) mapsPromise = get("/api/maps/config").then(({ api_key }) => new Promise((resolve, reject) => {
-      const callback = "__ovGoogleMapsReady";
-      window[callback] = () => { delete window[callback]; resolve(google.maps); };
-      const script = document.createElement("script");
-      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(api_key)}&loading=async&callback=${callback}&v=weekly`;
-      script.async = true; script.onerror = () => { delete window[callback]; reject(new Error("Não foi possível carregar o Google Maps.")); };
-      document.head.appendChild(script);
-    }));
-    return mapsPromise;
+  let mapLibraryPromise = null, cartoApiKey = "";
+  function loadMapLibrary() {
+    if (!window.L) return Promise.reject(new Error("O mapa local não foi carregado."));
+    if (!mapLibraryPromise) mapLibraryPromise = get("/api/maps/config").then(({ api_key }) => {
+      cartoApiKey = api_key;
+      return window.L;
+    });
+    return mapLibraryPromise;
   }
 
   // ---------- formatação
@@ -74,9 +70,9 @@ const OV = (() => {
     if (real === all.length) return { txt: "Posições conferidas no mapa pelo administrador. O movimento e os semáforos continuam SIMULADOS (sem GPS).", real: true };
     return { txt: `${real} de ${all.length} pontos com posição real conferida; os demais são FICTÍCIOS. Movimento simulado (sem GPS).`, real: false };
   }
-  // seleção de uma posição clicando no Google Maps ou digitando coordenadas
+  // seleção de uma posição clicando no mapa ou digitando coordenadas
   async function pickOnMap(lat, lon) {
-    await loadGoogleMaps();
+    await loadMapLibrary();
     return new Promise(res => {
       const hasInitial = Number.isFinite(+lat) && Number.isFinite(+lon);
       let sel = hasInitial ? { lat: +lat, lon: +lon } : null, done = false, map, marker;
@@ -89,9 +85,9 @@ const OV = (() => {
         <p id="pickTxt" class="muted" style="margin-top:8px" role="status" aria-live="polite">${sel ? `Selecionado: ${sel.lat}, ${sel.lon}` : "Nenhuma posi\u00e7\u00e3o selecionada."}</p>`, { wide: true, actions: [
         { label: "Cancelar", fn: () => { done = true; res(null); } },
         { label: "Usar esta posi\u00e7\u00e3o", cls: "primary", fn: () => { if (!applyCoordinates()) return false; done = true; res(sel); } }] });
-      map = new google.maps.Map(m.body.querySelector("#pickMap"), { center: { lat: start.lat, lng: start.lon }, zoom: 16,
-        mapTypeControl: true, streetViewControl: false, fullscreenControl: true });
-      if (sel) marker = new google.maps.Marker({ map, position: { lat: sel.lat, lng: sel.lon }, title: "Ponto do chamado" });
+      map = L.map(m.body.querySelector("#pickMap")).setView([start.lat, start.lon], 16);
+      L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`, { maxZoom: 20, attribution: "© OpenStreetMap © CARTO" }).addTo(map);
+      if (sel) marker = L.marker([sel.lat, sel.lon], { title: "Ponto do chamado" }).addTo(map);
       const applyCoordinates = () => {
         const latText = m.body.querySelector("#pickLat").value.trim();
         const lonText = m.body.querySelector("#pickLon").value.trim();
@@ -100,19 +96,19 @@ const OV = (() => {
           toast("Informe uma latitude entre -90 e 90 e uma longitude entre -180 e 180.", "warn"); return false;
         }
         sel = { lat: +nextLat.toFixed(6), lon: +nextLon.toFixed(6) };
-        if (marker) marker.setPosition({ lat: sel.lat, lng: sel.lon }); else marker = new google.maps.Marker({ map, position: { lat: sel.lat, lng: sel.lon }, title: "Ponto do chamado" });
-        map.setCenter({ lat: sel.lat, lng: sel.lon }); map.setZoom(Math.max(map.getZoom(), 16));
+        if (marker) marker.setLatLng([sel.lat, sel.lon]); else marker = L.marker([sel.lat, sel.lon], { title: "Ponto do chamado" }).addTo(map);
+        map.setView([sel.lat, sel.lon], Math.max(map.getZoom(), 16));
         m.body.querySelector("#pickTxt").textContent = `Selecionado: ${sel.lat}, ${sel.lon}`;
         return true;
       };
       m.body.querySelector("#pickCoords").onclick = applyCoordinates;
-      map.addListener("click", e => {
-        sel = { lat: +e.latLng.lat().toFixed(6), lon: +e.latLng.lng().toFixed(6) };
+      map.on("click", e => {
+        sel = { lat: +e.latlng.lat.toFixed(6), lon: +e.latlng.lng.toFixed(6) };
         m.body.querySelector("#pickLat").value = sel.lat; m.body.querySelector("#pickLon").value = sel.lon;
-        if (marker) marker.setPosition(e.latLng); else marker = new google.maps.Marker({ map, position: e.latLng, title: "Ponto do chamado" });
+        if (marker) marker.setLatLng(e.latlng); else marker = L.marker(e.latlng, { title: "Ponto do chamado" }).addTo(map);
         m.body.querySelector("#pickTxt").textContent = `Selecionado: ${sel.lat}, ${sel.lon}`;
       });
-      const observer = new MutationObserver(() => { if (!document.body.contains(m.el)) { observer.disconnect(); marker && marker.setMap(null); if (!done) { done = true; res(null); } } });
+      const observer = new MutationObserver(() => { if (!document.body.contains(m.el)) { observer.disconnect(); if (marker) map.removeLayer(marker); map.remove(); if (!done) { done = true; res(null); } } });
       observer.observe(document.body, { childList: true });
     });
   }
@@ -149,15 +145,6 @@ const OV = (() => {
       <i class="lamp r ${luz === "VERMELHO" ? "on" : ""}"></i><i class="lamp y ${luz === "AMARELO" ? "on" : ""}"></i><i class="lamp g ${luz === "VERDE" ? "on" : ""}"></i></div>${label ? `<small>${esc(label)}</small>` : ""}</div>`;
   }
   const LC = { VERDE: "#22c55e", AMARELO: "#fbbf24", VERMELHO: "#ef4444" };
-  function semMapIcon(s) {
-    const colors = { VERDE: "#20b64b", AMARELO: "#f2bd22", VERMELHO: "#ed2939" };
-    const horizontal = colors[s.luz_principal] || "#64748b";
-    const vertical = colors[s.luz_transversal] || "#64748b";
-    const halo = s.situacao === "PRIORIDADE" ? "#16833a" : s.situacao === "PREPARANDO" ? "#b77908" : "#ffffff";
-    const ring = s.situacao === "NORMAL" ? "" : `<circle cx="27" cy="27" r="25" fill="none" stroke="${halo}" stroke-width="2.5"/>`;
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="58" height="72" viewBox="0 0 58 72">${ring}<rect x="5" y="21" width="48" height="12" rx="6" fill="${horizontal}"/><rect x="23" y="3" width="12" height="48" rx="6" fill="${vertical}"/><rect x="11" y="56" width="32" height="13" rx="6.5" fill="#102019" stroke="#fff" stroke-width="1.5"/><text x="27" y="65" text-anchor="middle" font-family="Arial,sans-serif" font-size="8" font-weight="700" fill="#fff">${esc(s.id)}</text></svg>`;
-    return { url: "data:image/svg+xml;charset=UTF-8," + encodeURIComponent(svg), scaledSize: new google.maps.Size(58, 72), anchor: new google.maps.Point(29, 27) };
-  }
   function semIconHTML(s, axisLuz) {
     const p = LC[s.luz_principal], t = LC[s.luz_transversal];
     const ring = s.situacao === "PRIORIDADE" ? '<span class="ring"></span>' : s.situacao === "PREPARANDO" ? '<span class="ring prep"></span>' : "";
@@ -166,6 +153,22 @@ const OV = (() => {
       '<span class="geo-mark demo" title="Localização fictícia de demonstração">D</span>';
     return `<div class="sem-pin">${ring}<svg width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="15" r="14" fill="#0b1d15" stroke="#fff" stroke-width="2"/>
       <rect x="5" y="12.5" width="20" height="5" rx="2.5" fill="${p}"/><rect x="12.5" y="5" width="5" height="20" rx="2.5" fill="${t}"/></svg>${geo}<span class="id">${esc(s.id)}</span></div>`;
+  }
+  function placeInfo(place) {
+    const name = String(place.nome || "").toLocaleLowerCase("pt-BR");
+    if (place.tipo === "BASE") return { kind: "base", label: "Base SAMU", tag: "BASE SAMU" };
+    if (place.id === "HOSP1" || name.includes("upa")) return { kind: "upa", label: "Unidade de Pronto Atendimento", tag: "UPA" };
+    if (place.id === "HOSP2" || name.includes("santa casa")) return { kind: "santa-casa", label: "Hospital Santa Casa de Caridade", tag: "SANTA CASA" };
+    return { kind: "hospital", label: "Hospital", tag: "HOSPITAL" };
+  }
+  function placeIconHTML(kind, tag) {
+    const glyphs = {
+      base: ambSVG("#fff"),
+      upa: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
+      "santa-casa": '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V6l7-3 7 3v15M9 21v-5h6v5"/><path d="M12 7v5M9.5 9.5h5"/></svg>',
+      hospital: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18M5 21V6l7-3 7 3v15M9 21v-5h6v5"/><path d="M12 7v5M9.5 9.5h5"/></svg>',
+    };
+    return `<span class="place-marker-wrap"><span class="place-pin ${kind}">${glyphs[kind]}</span><span class="place-tag">${tag}</span></span>`;
   }
 
   // ---------- toasts / modais
@@ -236,102 +239,125 @@ const OV = (() => {
     return { close() { alive = false; es && es.close(); poll && clearInterval(poll); } };
   }
 
-  // ---------- mapa Google Maps (mesma fonte das rotas da Routes API)
+  // ---------- mapa Leaflet com tiles CARTO
   class OVMap {
     constructor(el, { center = [-31.3305, -54.1105], zoom = 15 } = {}) {
-      if (!window.google || !google.maps) throw new Error('Google Maps ainda não foi carregado.');
-      el.setAttribute('role', 'region'); el.setAttribute('aria-label', 'Mapa interativo de ambulâncias, semáforos e rotas');
-      this.box = el.parentElement; this.note = document.createElement('div'); this.note.className = 'map-note'; this.box.appendChild(this.note);
-      this.sem = {}; this.amb = {}; this.net = {}; this.layers = { roads: [], routes: [], preview: [], focus: [] }; this._fit = false;
-      this.map = new google.maps.Map(el, { center: { lat: center[0], lng: center[1] }, zoom,
-        mapTypeControl: true, streetViewControl: false, fullscreenControl: true });
-      this.info = new google.maps.InfoWindow();
+      if (!window.L) throw new Error("Leaflet nao foi carregado.");
+      el.setAttribute("role", "region"); el.setAttribute("aria-label", "Mapa interativo de ambulancias, semaforos e rotas");
+      this.box = el.parentElement; this.note = document.createElement("div"); this.note.className = "map-note"; this.box.appendChild(this.note);
+      this.sem = {}; this.amb = {}; this.places = {}; this.net = {}; this.layers = { roads: [], routes: [], preview: [], focus: [] }; this._fit = false;
+      this.map = L.map(el).setView(center, zoom);
+      L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`, { maxZoom: 20, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(this.map);
     }
-    poly(r) { return r.trajeto ? r.trajeto.map(p => ({ lat: +p.lat, lng: +p.lon })) :
-      [{ lat: +r.origem.lat, lng: +r.origem.lon }, ...r.paradas.map(p => ({ lat: +p.lat, lng: +p.lon })), { lat: +r.destino.lat, lng: +r.destino.lon }]; }
-    clear(name) { this.layers[name].forEach(x => x.setMap(null)); this.layers[name] = []; }
-    line(name, points, options) {
+    poly(r) { return r.trajeto ? r.trajeto.map(p => [+p.lat, +p.lon]) :
+      [[+r.origem.lat, +r.origem.lon], ...r.paradas.map(p => [+p.lat, +p.lon]), [+r.destino.lat, +r.destino.lon]]; }
+    clear(name) { this.layers[name].forEach(x => this.map.removeLayer(x)); this.layers[name] = []; }
+    line(name, points, options = {}) {
       if (!points || points.length < 2) return null;
-      const p = new google.maps.Polyline({ map: this.map, path: points.map(x => Array.isArray(x) ? { lat: +x[0], lng: +x[1] } : x), ...options });
+      const path = points.map(x => Array.isArray(x) ? [+x[0], +x[1]] : [+x.lat, +(x.lng ?? x.lon)]);
+      const p = L.polyline(path, { color: options.strokeColor, weight: options.strokeWeight, opacity: options.strokeOpacity }).addTo(this.map);
       this.layers[name].push(p); return p;
     }
     fitPoints(points, padding = 48) {
       if (!points || !points.length) return;
-      const bounds = new google.maps.LatLngBounds(); points.forEach(p => bounds.extend(Array.isArray(p) ? { lat: +p[0], lng: +p[1] } : p));
-      this.map.fitBounds(bounds, padding);
+      const coords = points.map(p => Array.isArray(p) ? p : [+p.lat, +(p.lng ?? p.lon)]);
+      if (coords.length === 1) this.map.setView(coords[0], Math.max(this.map.getZoom(), 15));
+      else this.map.fitBounds(L.latLngBounds(coords), { padding: [padding, padding] });
     }
     setNetwork(rotas) {
-      this.net = {}; this.clear('roads'); this.clear('routes'); rotas.forEach(r => this.net[r.id] = r);
-      const gn = geoNote(rotas); this.note.textContent = gn.txt; this.note.classList.toggle('real', gn.real); this.note.style.display = gn.txt ? '' : 'none';
+      this.net = {}; this.clear("roads"); this.clear("routes"); rotas.forEach(r => this.net[r.id] = r);
+      const gn = geoNote(rotas); this.note.textContent = gn.txt ? gn.txt + " Rotas automáticas: caminho calculado nas ruas do OpenStreetMap; semáforos só entram se estiverem no caminho." : ""; this.note.classList.toggle("real", gn.real); this.note.style.display = gn.txt ? "" : "none";
       const all = [];
       rotas.forEach(r => {
         const path = this.poly(r); all.push(...path);
-        const pl = this.line('routes', path, { strokeColor: '#6b7a72', strokeWeight: 4, strokeOpacity: .75 });
-        if (pl) pl.addListener('click', e => { this.info.setContent(esc(r.nome) + ' · ' + dist(r.distancia_total_m)); this.info.setPosition(e.latLng); this.info.open({ map: this.map }); });
-        [[r.origem, '#2563eb'], [r.destino, '#7c3aed']].forEach(([point, color]) => {
-          const marker = new google.maps.Marker({ map: this.map, position: { lat: +point.lat, lng: +point.lon }, title: point.nome,
-            icon: { path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: color, fillOpacity: 1, strokeColor: '#fff', strokeWeight: 2 } });
-          this.layers.routes.push(marker);
+        const pl = this.line("routes", path, { strokeColor: "#6b7a72", strokeWeight: 4, strokeOpacity: .75 });
+        if (pl) pl.on("click", e => L.popup().setLatLng(e.latlng).setContent(esc(r.nome) + " · " + dist(r.distancia_total_m)).openOn(this.map));
+        [[r.origem, "#2563eb"], [r.destino, "#7c3aed"]].forEach(([point, color]) => {
+          this.layers.routes.push(L.circleMarker([+point.lat, +point.lon], { radius: 7, color: "#fff", weight: 2, fillColor: color, fillOpacity: 1 }).bindTooltip(esc(point.nome)).addTo(this.map));
         });
       });
       if (all.length && !this._fit) { this.fitPoints(all); this._fit = true; }
     }
+    setLocations(locais, mapPoints = []) {
+      const points = locais.filter(place => place.tipo === "BASE" || place.tipo === "HOSPITAL");
+      const ids = new Set(points.map(place => place.id));
+      points.forEach(place => {
+        const info = placeInfo(place), label = `${place.nome} · ${info.label}`;
+        const icon = L.divIcon({ className: "place-marker", html: placeIconHTML(info.kind, esc(info.tag)),
+          iconSize: [112, 54], iconAnchor: [56, 18] });
+        let marker = this.places[place.id];
+        if (!marker) {
+          marker = this.places[place.id] = L.marker([+place.lat, +place.lon], { title: label, zIndexOffset: 300, icon }).addTo(this.map);
+          marker.bindTooltip(esc(place.nome)).bindPopup(`<b>${esc(place.nome)}</b><br>${esc(info.label)}`);
+        } else {
+          marker.setLatLng([+place.lat, +place.lon]).setTooltipContent(esc(place.nome))
+            .setPopupContent(`<b>${esc(place.nome)}</b><br>${esc(info.label)}`).setIcon(icon);
+        }
+      });
+      Object.keys(this.places).forEach(id => {
+        if (!ids.has(id)) { this.map.removeLayer(this.places[id]); delete this.places[id]; }
+      });
+      if (!this._fit && (points.length || mapPoints.length)) {
+        this.fitPoints([...mapPoints, ...points]);
+        this._fit = true;
+      }
+    }
     updateSemaforos(list) {
       if (list.length && !this._fit) { this.fitPoints(list.map(s => [s.lat, s.lon])); this._fit = true; }
       list.forEach(s => {
-        const label = 'Semáforo ' + s.id + ', ' + (s.nome || 'cruzamento') + '. ' + s.via_principal + ': ' + (LIGHT_PT[s.luz_principal] || s.luz_principal) +
-          '; ' + s.via_transversal + ': ' + (LIGHT_PT[s.luz_transversal] || s.luz_transversal) + '. Estado: ' +
-          (s.situacao === 'PRIORIDADE' ? 'prioridade' : s.situacao === 'PREPARANDO' ? 'preparando' : 'normal') + '.';
+        const label = "Semaforo " + s.id + ", " + (s.nome || "cruzamento") + ". " + s.via_principal + ": " + (LIGHT_PT[s.luz_principal] || s.luz_principal) +
+          "; " + s.via_transversal + ": " + (LIGHT_PT[s.luz_transversal] || s.luz_transversal) + ". Estado: " +
+          (s.situacao === "PRIORIDADE" ? "prioridade" : s.situacao === "PREPARANDO" ? "preparando" : "normal") + ".";
         let marker = this.sem[s.id];
         if (!marker) {
-          marker = this.sem[s.id] = new google.maps.Marker({ map: this.map, title: label, zIndex: 100 });
-          marker.addListener('click', () => { this.info.setContent('<b>' + esc(s.nome || s.id) + '</b><br>' + esc(label)); this.info.open({ map: this.map, anchor: marker }); });
+          marker = this.sem[s.id] = L.marker([+s.lat, +s.lon], { zIndexOffset: 100, icon: L.divIcon({ className: "", html: semIconHTML(s), iconSize: [40, 42], iconAnchor: [20, 20] }) }).addTo(this.map);
+          marker.bindTooltip(esc(label)).bindPopup("<b>" + esc(s.nome || s.id) + "</b><br>" + esc(label)); marker.on("click", () => marker.openPopup());
         }
-        marker.setPosition({ lat: +s.lat, lng: +s.lon }); marker.setTitle(label);
-        marker.setIcon(semMapIcon(s));
+        marker.setLatLng([+s.lat, +s.lon]).setTooltipContent(esc(label)).bindPopup("<b>" + esc(s.nome || s.id) + "</b><br>" + esc(label));
+        marker.setIcon(L.divIcon({ className: "", html: semIconHTML(s), iconSize: [40, 42], iconAnchor: [20, 20] }));
       });
-      Object.keys(this.sem).forEach(id => { if (!list.find(s => s.id === id)) { this.sem[id].setMap(null); delete this.sem[id]; } });
+      Object.keys(this.sem).forEach(id => { if (!list.find(s => s.id === id)) { this.map.removeLayer(this.sem[id]); delete this.sem[id]; } });
     }
     updateAmbulancias(list, selected) {
-      this.clear('focus'); const seen = new Set();
+      this.clear("focus"); const seen = new Set();
       list.forEach(a => {
         seen.add(a.codigo); const sel = selected == null || selected === a.codigo;
         if (!a.finalizado || a.finalizado_ha_s < 15) {
-          this.line('focus', a.trecho_percorrido, { strokeColor: '#4b5a52', strokeWeight: 6, strokeOpacity: .85 });
-          this.line('focus', a.trecho_restante, { strokeColor: sel ? '#16a34a' : '#6b7a72', strokeWeight: 6, strokeOpacity: .95 });
+          this.line("focus", a.trecho_percorrido, { strokeColor: "#4b5a52", strokeWeight: 6, strokeOpacity: .85 });
+          this.line("focus", a.trecho_restante, { strokeColor: sel ? "#16a34a" : "#6b7a72", strokeWeight: 6, strokeOpacity: .95 });
         }
         let marker = this.amb[a.codigo];
-        const label = 'Ambulância ' + a.codigo + ', ' + STATUS[a.status] + ', ' + num(a.v_kmh, 0) + ' km por hora' + (a.pausado ? ', pausada' : '') + '.';
+        const label = "Ambulancia " + a.codigo + ", " + STATUS[a.status] + ", " + num(a.v_kmh, 0) + " km por hora" + (a.pausado ? ", pausada" : "") + ".";
+        const markerColor = a.finalizado ? "#6b7280" : a.pausado ? "#d97706" : "#dc2626";
+        const pinState = a.finalizado ? " done" : a.pausado ? " paused" : "";
+        const icon = L.divIcon({ className: "amb-marker", html: `<span class="amb-marker-wrap"><span class="amb-pin${pinState}">${ambSVG(markerColor)}</span><span class="amb-tag">${esc(a.codigo)}</span></span>`, iconSize: [44, 54], iconAnchor: [22, 17] });
         if (!marker) {
-          marker = this.amb[a.codigo] = new google.maps.Marker({ map: this.map, title: label, zIndex: 1000 });
-          marker.addListener('click', () => { this.info.setContent('<b>' + esc(a.codigo) + '</b> · ' + num(a.v_kmh, 0) + ' km/h (sensor simulado) · ' + esc(STATUS[a.status])); this.info.open({ map: this.map, anchor: marker }); });
+          marker = this.amb[a.codigo] = L.marker([+a.lat, +a.lon], { title: label, zIndexOffset: 1000, icon }).addTo(this.map);
+          marker.bindTooltip(esc(label)).bindPopup("<b>" + esc(a.codigo) + "</b>"); marker.on("click", () => marker.openPopup());
         }
-        marker.setPosition({ lat: +a.lat, lng: +a.lon }); marker.setTitle(label);
-        marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 12, fillColor: a.finalizado ? '#6b7280' : '#dc2626', fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3 });
+        marker.setLatLng([+a.lat, +a.lon]).setTooltipContent(esc(label)).setPopupContent("<b>" + esc(a.codigo) + "</b> · " + num(a.v_kmh, 0) + " km/h (sensor simulado) · " + esc(STATUS[a.status])).setIcon(icon);
       });
-      Object.keys(this.amb).forEach(code => { if (!seen.has(code)) { this.amb[code].setMap(null); delete this.amb[code]; } });
+      Object.keys(this.amb).forEach(code => { if (!seen.has(code)) { this.map.removeLayer(this.amb[code]); delete this.amb[code]; } });
     }
     fitRoute(r) {
       if (!r) return;
       const points = this.poly(r);
       if (r.trajeto) {
-        this.clear('preview');
-        const line = this.line('preview', points, { strokeColor: '#f59e0b', strokeWeight: 7, strokeOpacity: .95 });
-        if (line) line.addListener('click', e => { this.info.setContent(esc(r.nome)); this.info.setPosition(e.latLng); this.info.open({ map: this.map }); });
+        this.clear("preview");
+        const line = this.line("preview", points, { strokeColor: "#f59e0b", strokeWeight: 7, strokeOpacity: .95 });
+        if (line) line.on("click", e => L.popup().setLatLng(e.latlng).setContent(esc(r.nome)).openOn(this.map));
       }
       this.fitPoints(points);
     }
     containsPoint(lat, lon, margin = .35) {
-      const bounds = this.map.getBounds(); if (!bounds) return false;
-      const p = new google.maps.LatLng(+lat, +lon), ne = bounds.getNorthEast(), sw = bounds.getSouthWest();
-      const latPad = (ne.lat() - sw.lat()) * margin, lonPad = (ne.lng() - sw.lng()) * margin;
-      return p.lat() < ne.lat() - latPad && p.lat() > sw.lat() + latPad && p.lng() < ne.lng() - lonPad && p.lng() > sw.lng() + lonPad;
+      const bounds = this.map.getBounds(), p = L.latLng(+lat, +lon);
+      const latPad = (bounds.getNorth() - bounds.getSouth()) * margin, lonPad = (bounds.getEast() - bounds.getWest()) * margin;
+      return p.lat < bounds.getNorth() - latPad && p.lat > bounds.getSouth() + latPad && p.lng < bounds.getEast() - lonPad && p.lng > bounds.getWest() + lonPad;
     }
-    panTo(lat, lon) { this.map.panTo({ lat: +lat, lng: +lon }); }
+    panTo(lat, lon) { this.map.panTo([+lat, +lon]); }
     destroy() {
-      Object.values(this.sem).forEach(m => m.setMap(null)); Object.values(this.amb).forEach(m => m.setMap(null));
-      Object.keys(this.layers).forEach(k => this.clear(k)); this.info.close(); this.note.remove(); this.map = null;
+      Object.keys(this.layers).forEach(k => this.clear(k)); this.note.remove(); this.map.remove(); this.map = null;
     }
   }
-  return { views: {}, evHTML, georefTag, geoNote, pickOnMap, loadGoogleMaps, esc, $, $$, api, get, post, put, del, num, dist, dur, secs, pct, atNum, LIGHT_PT, CEN, STATUS, FASE, EVT, icon, ambSVG, tl, toast, modal, confirmBox, connect, OVMap, LC };
+  return { views: {}, evHTML, georefTag, geoNote, pickOnMap, loadMapLibrary, esc, $, $$, api, get, post, put, del, num, dist, dur, secs, pct, atNum, LIGHT_PT, CEN, STATUS, FASE, EVT, icon, ambSVG, tl, toast, modal, confirmBox, connect, OVMap, LC };
 })();

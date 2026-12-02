@@ -84,11 +84,11 @@ def _secret():
     return open(C.SECRET_FILE).read().strip()
 
 
-CSP = ("default-src 'self'; img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com *.google.com *.googleusercontent.com; "
-       "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-       "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://*.googleapis.com https://*.gstatic.com *.google.com blob:; "
-       "connect-src 'self' https://*.googleapis.com https://*.gstatic.com *.google.com data: blob:; "
-       "frame-src *.google.com; font-src 'self' https://fonts.gstatic.com; worker-src blob:; object-src 'none'; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://basemaps.cartocdn.com; "
+       "style-src 'self' 'unsafe-inline'; "
+       "script-src 'self'; "
+       "connect-src 'self' https://basemaps.cartocdn.com; "
+       "font-src 'self'; worker-src blob:; object-src 'none'; "
        "base-uri 'self'; form-action 'self'; frame-ancestors 'none'")
 
 

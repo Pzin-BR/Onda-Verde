@@ -53,13 +53,10 @@ SESSION_HOURS = _f("ONDA_VERDE_SESSION_HOURS", 8)
 ALLOW_DEMO_REMOTE = os.environ.get("ONDA_VERDE_ALLOW_DEMO_REMOTE", "0").lower() in ("1", "true", "yes")
 
 # ---- roteamento viário --------------------------------------------------
-# Google Maps Routes usa o perfil de tráfego equivalente ao Google Maps.
-ROUTING_PROVIDER = os.environ.get("ONDA_VERDE_ROUTING_PROVIDER", "google").strip().lower()
-GOOGLE_MAPS_ROUTES_API_KEY = os.environ.get("GOOGLE_MAPS_ROUTES_API_KEY", "").strip()
-GOOGLE_MAPS_JS_API_KEY = os.environ.get("GOOGLE_MAPS_JS_API_KEY", "").strip()
-# OSRM continua disponível como roteador alternativo configurável.
-ROUTING_BASE_URL = os.environ.get("ONDA_VERDE_ROUTING_URL", "https://router.project-osrm.org").rstrip("/")
-ROUTING_TIMEOUT_S = _f("ONDA_VERDE_ROUTING_TIMEOUT_S", 15.0)
+# O caminho é calculado localmente sobre ruas OpenStreetMap; o serviço fornece só os dados viários.
+CARTO_API_KEY = os.environ.get("ONDA_VERDE_CARTO_API_KEY", "").strip()
+OSM_OVERPASS_URL = os.environ.get("ONDA_VERDE_OSM_OVERPASS_URL", "https://overpass-api.de/api/interpreter").strip()
+OSM_TIMEOUT_S = _f("ONDA_VERDE_OSM_TIMEOUT_S", 25.0)
 
 # ---- simulação -----------------------------------------------------------
 STEP_S = 0.1                 # passo da simulação (s de tempo simulado)
@@ -80,7 +77,7 @@ STOPPED_MPS = 0.3            # abaixo disto o veículo é considerado parado
 
 # ---- onda verde ----------------------------------------------------------
 WAVE_HORIZON_S = 90.0        # só coordena cruzamentos cujo ETA seja menor que isto
-WAVE_PREPARE_FRACTION = 0.5  # abre o verde até a ambulância alcançar metade da distância restante
+WAVE_PREPARE_DISTANCE_M = 120.0  # prepara a 120 m para manter ao menos 100 m após a discretização da simulação
 MIN_SPEED_MPS = 1.0          # piso de velocidade no cálculo do ETA
 TOL_AFTER_BASE_S = 3.0       # e mantido X s depois
 TOL_GROWTH = 0.08            # incerteza do ETA cresce com a distância

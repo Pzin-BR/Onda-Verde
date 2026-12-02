@@ -129,16 +129,16 @@ class WavePlanner:
                     if eta > C.WAVE_HORIZON_S:
                         break
                     continue
-                # Antecipar a abertura até o ponto médio da distância restante dá tempo para o tráfego à frente
-                # escoar antes da chegada da ambulância. O ETA até esse ponto considera a cinemática atual.
-                half_distance_s = v.s + max(stop["s"] - v.s, 0.0) * C.WAVE_PREPARE_FRACTION
-                eta_half = v.eta_to(half_distance_s, now)
-                if eta_half is None:
+                # Prepara a 120 m do cruzamento para manter ao menos 100 m de antecedência
+                # mesmo com os passos de 0,1 s da simulação.
+                prepare_s = max(v.s, stop["s"] - C.WAVE_PREPARE_DISTANCE_M)
+                eta_prepare = v.eta_to(prepare_s, now)
+                if eta_prepare is None:
                     continue
                 ta = C.TOL_AFTER_BASE_S + C.TOL_GROWTH * eta
-                # O deadline exige o verde aberto até o ponto médio do trajeto. O motor ainda pode
+                # O deadline é de 120 m; o motor ainda pode
                 # recusar a troca se amarelo, entrelinha ou verde mínimo tornarem isso inseguro.
-                w_start = now + eta_half
+                w_start = now + eta_prepare
                 deadline = w_start
                 self.deadline[(v.codigo, stop["id"])] = deadline
                 requests.setdefault(stop["id"], []).append(Request(

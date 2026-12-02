@@ -70,7 +70,7 @@
   async function init() {
     try { APP.me = await get("/api/auth/me"); } catch (e) { return; }
     if (APP.me.papel !== "ADMIN") { location.href = "/ambulancia"; return; }
-    try { await OV.loadGoogleMaps(); } catch (e) { $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+    try { await OV.loadMapLibrary(); } catch (e) { $("#view").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
     $("#who").textContent = APP.me.nome; buildNav();
     $("#chpass").onclick = e => { e.preventDefault(); passwordModal(); };
     $("#logout").onclick = async e => { e.preventDefault(); await post("/api/auth/logout"); location.href = "/login"; };
@@ -91,8 +91,8 @@
       <div class="grid kpis" id="kpis"></div>
       <div class="grid central">
         <section class="card"><header><h2>${icon("map")} Mapa da rede</h2><span class="chip" id="mapinfo">carregando…</span></header>
-          <div class="mapbox"><div class="map tall" id="map"></div><div class="map-badge">Google Maps · conexão necessária</div>
-          <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#6b7a72;opacity:.6"></i>Sugestão do atendimento</div></div></div></section>
+          <div class="mapbox"><div class="map tall" id="map"></div><div class="map-badge">Mapa CARTO · conexão necessária</div>
+          <div class="map-legend"><div><i style="background:#16a34a"></i>Trecho restante</div><div><i style="background:#4b5a52"></i>Trecho percorrido</div><div><i style="background:#f59e0b"></i>Sugestão do atendimento</div></div></div></section>
         <div class="side-stack">
           <section class="card" id="newAt"><header><h2>${icon("bolt")} Enviar chamado à ambulância</h2></header>
             <div class="form-grid" style="grid-template-columns:1fr 1fr">
@@ -127,7 +127,8 @@
         <div id="evAnnounce" class="visually-hidden" aria-live="polite" aria-atomic="true"></div></section>`;
       // mapa
       C.map = new OV.OVMap($("#map"));
-      C.map.setNetwork([]); $("#mapinfo").textContent = `${APP.sems.length} cruzamento(s) · sugestões calculadas sob demanda`;
+      C.map.setNetwork([]); C.map.setLocations(APP.locais, APP.sems);
+      $("#mapinfo").textContent = `${APP.sems.length} cruzamento(s) · sugestões calculadas sob demanda`;
       // fator
       $("#fator").innerHTML = [0.5, 1, 2, 5, 10].map(f => `<button data-f="${f}">${f}x</button>`).join("");
       $("#fator").onclick = async e => { const b = e.target.closest("button"); if (!b) return; try { await post("/api/simulacao/fator", { fator: +b.dataset.f }); } catch (x) { toast(x.message, "err"); } };

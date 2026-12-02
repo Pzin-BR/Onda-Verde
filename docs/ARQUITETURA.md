@@ -51,14 +51,8 @@ O snapshot é compartilhado entre clientes enquanto `World.version` não muda.
 - Ao iniciar: atendimentos e experimentos que ficaram em andamento (queda do servidor) viram `INTERROMPIDO`/`FALHOU`. **Nada é
   apagado por padrão**; a retenção do ciclo ocioso é opcional (`ONDA_VERDE_RETENTION_DAYS`). Migrações só acrescentam colunas.
 - Excluir ambulância/rota com histórico apenas as **inativa**, preservando a integridade do histórico.
-- No atendimento ao vivo, o `RoutePlanner` pede ao Google Routes API o perfil `TRAFFIC_AWARE_OPTIMAL` diretamente entre
-  origem e destino; semáforos não são waypoints obrigatórios. A geometria retornada guia a linha no Google Maps e a posição
-  simulada do veículo. O perfil considera trânsito atual quando os dados estão disponíveis.
-  Semáforos cadastrados só entram na onda verde quando ficam próximos do caminho escolhido, sem alterar esse caminho.
-  As rotas persistidas continuam como referências/entradas de experimento. Durante qualquer trecho ativo, a central ou o
-  painel da ambulância pode recalcular a sugestão desde a posição atual. O movimento continua simulado, sem velocidade de
-  tráfego em tempo real. Configure `GOOGLE_MAPS_ROUTES_API_KEY` e `GOOGLE_MAPS_JS_API_KEY`; `ONDA_VERDE_ROUTING_PROVIDER=osrm`
-  seleciona OSRM como alternativa sem trânsito Google.
+- No atendimento ao vivo, o `RoutePlanner` obtém trechos de ruas do OpenStreetMap via Overpass e monta um grafo dirigido com nós OSM, sentido das vias e velocidades estimadas por classe/limite. Dijkstra escolhe o menor tempo; nós de pistas separados por até 8 m podem representar o mesmo cruzamento semaforizado e contam como uma única parada/espera. A rede retornada fica em cache por 24 horas no processo.
+- A interface usa Leaflet com tiles CARTO para visualização e seleção de coordenadas. O servidor precisa alcançar Overpass na primeira consulta de uma região; a busca de caminho é própria e não usa um serviço de roteamento.
 
 ## Eventos (central de monitoramento)
 

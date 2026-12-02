@@ -212,9 +212,9 @@ def me():
 @bp.get("/maps/config")
 @login_required()
 def maps_config():
-    if not C.GOOGLE_MAPS_JS_API_KEY:
-        raise WorldError("Configure GOOGLE_MAPS_JS_API_KEY para carregar o Google Maps.", 503)
-    return jsonify({"api_key": C.GOOGLE_MAPS_JS_API_KEY})
+    if not C.CARTO_API_KEY:
+        raise WorldError("Configure ONDA_VERDE_CARTO_API_KEY no arquivo .env para carregar o mapa.", 503)
+    return jsonify({"api_key": C.CARTO_API_KEY})
 
 
 # ===================================================== estado em tempo real
@@ -526,8 +526,7 @@ def rotas_automatica():
         raise WorldError("Informe o local do chamado.")
     route = ctx().world.calculate_route(call_id)
     route["sugestao_adaptativa"] = True
-    route["criterio_sugestao"] = ("Google Routes API: TRAFFIC_AWARE_OPTIMAL, com trânsito atual quando disponível"
-                                  if route.get("provedor_rotas") == "google" else "OSRM: perfil de menor tempo estimado")
+    route["criterio_sugestao"] = "Algoritmo Onda Verde: menor tempo estimado pelas ruas OpenStreetMap; considera semáforos apenas quando a rota passa por eles"
     return jsonify(route)
 
 

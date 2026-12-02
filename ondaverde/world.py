@@ -335,7 +335,7 @@ class World:
                             f"[{para}; {'prioridade' if ev['motivo'] == 'PRIORIDADE' else 'ciclo normal'}].",
                       "INFO", sid=sid, atend=atend)
         elif ev["kind"] == "janela_perdida":
-            # atribui a CADA veículo que pediu prioridade neste cruzamento e cujo prazo (para abrir até a meia distância)
+            # atribui a CADA veículo que pediu prioridade neste cruzamento e cujo prazo (para abrir até 120 m)
             # não cabe na troca segura mais rápida possível; um único registro por atendimento e cruzamento
             x = self.engine.x[sid]
             need = x.min_time_until_green(ev["axis"], self.t)
@@ -346,7 +346,8 @@ class World:
                 v.lost_sids.add(sid)
                 self.emit("JANELA_PERDIDA",
                           f"{sid}: janela verde PERDIDA para {v.codigo}: a troca segura leva no mínimo {need:.1f} s e o prazo "
-                          f"para abrir antes da meia distância é {max(dl - self.t, 0):.1f} s. O verde não foi forçado.",
+                          f"para abrir antes de a ambulância chegar a 120 m é {max(dl - self.t, 0):.1f} s. "
+                          "O verde não foi forçado.",
                           "ALERTA", sid=sid, amb=v.codigo, atend=v.atendimento_id)
         elif ev["kind"] == "retencao_maxima":
             self.emit("RETENCAO_MAXIMA", f"{sid}: verde mantido até o limite de segurança ({ev['cap']:.0f} s).",

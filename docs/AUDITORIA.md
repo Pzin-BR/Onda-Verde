@@ -47,13 +47,10 @@ de frenagem (ambulância acelerada/pausada muito perto da faixa), registradas co
 
 ## O que permanece / limitações
 
-- A rede é fictícia. **Não incluí coordenadas de ruas reais de Bagé**: sem acesso ao OpenStreetMap neste ambiente não pude conferi-las e
-  não vou apresentá-las como reais. O sistema traz a ferramenta (Escolher no mapa + marcar "Real") para você montar a rota real.
-- As rotas manuais dos experimentos ainda usam os pontos/distâncias cadastrados. Os atendimentos ao vivo agora obtêm a
-  geometria das ruas via OSRM/OpenStreetMap; o movimento segue simulado, sem GPS.
+- Coordenadas de origem, destino e semáforos continuam sujeitas à conferência. O sistema oferece a ferramenta (Escolher no mapa + marcar "Real") para registrar pontos verificados.
+- As rotas manuais dos experimentos ainda usam os pontos/distâncias cadastrados. Os atendimentos ao vivo obtêm trechos dirigíveis pelo Overpass e calculam o caminho mais rápido localmente; o mapa usa tiles CARTO e o movimento segue simulado, sem GPS.
 - Cerca de 11 % das passagens COM têm janela perdida (estrutural: verde mínimo + amarelo + entrelinha); ≈ 10 % das passagens COM têm
   desaceleração forte mesmo sem parada total — a métrica "onda cumprida" (sem parar) não as mostra; o relatório explica.
 - A suíte de navegador não rodou em Python 3.10 por falta do Chromium nesse ambiente (rodou no 3.12).
 - Servidor de desenvolvimento do Flask; autenticação para escopo acadêmico (não para internet).
-- Não testei com navegadores reais fora do Chromium (Firefox/Safari) nem com OpenStreetMap acessível (sem internet no ambiente;
-  o caminho offline/esquemático foi o exercitado).
+- A rede de ruas é consultada no Overpass e fica em cache por 24 horas no processo. Se o servidor não alcançar Overpass e ainda não houver dados em cache para a região, o cálculo informa a falha em vez de traçar um caminho fora das ruas.
