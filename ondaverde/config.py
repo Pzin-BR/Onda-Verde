@@ -32,7 +32,7 @@ def _abs(p):
 
 
 HOST = os.environ.get("ONDA_VERDE_HOST", "127.0.0.1")
-PORT = int(_f("ONDA_VERDE_PORT", 5000))
+PORT = int(_f("ONDA_VERDE_PORT", os.environ.get("PORT", "5000")))
 DATA_DIR = _abs(os.environ.get("ONDA_VERDE_DATA", "data"))
 DB_PATH = _abs(os.environ.get("ONDA_VERDE_DB", os.path.join(DATA_DIR, "onda_verde.db")))
 SECRET_FILE = os.path.join(DATA_DIR, "secret.key")

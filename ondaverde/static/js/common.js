@@ -18,6 +18,14 @@ const OV = (() => {
   }
   const get = u => api("GET", u), post = (u, b) => api("POST", u, b ?? {}), put = (u, b) => api("PUT", u, b), del = u => api("DELETE", u);
   let mapLibraryPromise = null, cartoApiKey = "";
+  function mapTileLayer() {
+    if (cartoApiKey) {
+      return L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`,
+        { maxZoom: 20, attribution: "&copy; OpenStreetMap &copy; CARTO" });
+    }
+    return L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png",
+      { subdomains: "abc", maxZoom: 19, attribution: "&copy; OpenStreetMap contributors" });
+  }
   function loadMapLibrary() {
     if (!window.L) return Promise.reject(new Error("O mapa local não foi carregado."));
     if (!mapLibraryPromise) mapLibraryPromise = get("/api/maps/config").then(({ api_key }) => {
@@ -86,7 +94,7 @@ const OV = (() => {
         { label: "Cancelar", fn: () => { done = true; res(null); } },
         { label: "Usar esta posi\u00e7\u00e3o", cls: "primary", fn: () => { if (!applyCoordinates()) return false; done = true; res(sel); } }] });
       map = L.map(m.body.querySelector("#pickMap")).setView([start.lat, start.lon], 16);
-      L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`, { maxZoom: 20, attribution: "© OpenStreetMap © CARTO" }).addTo(map);
+      mapTileLayer().addTo(map);
       if (sel) marker = L.marker([sel.lat, sel.lon], { title: "Ponto do chamado" }).addTo(map);
       const applyCoordinates = () => {
         const latText = m.body.querySelector("#pickLat").value.trim();
@@ -247,7 +255,7 @@ const OV = (() => {
       this.box = el.parentElement; this.note = document.createElement("div"); this.note.className = "map-note"; this.box.appendChild(this.note);
       this.sem = {}; this.amb = {}; this.places = {}; this.net = {}; this.layers = { roads: [], routes: [], preview: [], focus: [] }; this._fit = false;
       this.map = L.map(el).setView(center, zoom);
-      L.tileLayer(`https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png?key=${encodeURIComponent(cartoApiKey)}`, { maxZoom: 20, attribution: "&copy; OpenStreetMap &copy; CARTO" }).addTo(this.map);
+      mapTileLayer().addTo(this.map);
     }
     poly(r) { return r.trajeto ? r.trajeto.map(p => [+p.lat, +p.lon]) :
       [[+r.origem.lat, +r.origem.lon], ...r.paradas.map(p => [+p.lat, +p.lon]), [+r.destino.lat, +r.destino.lon]]; }

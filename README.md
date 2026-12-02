@@ -200,3 +200,62 @@ tests/       121 testes · docs/  ARQUITETURA · ALGORITMOS · TESTES · AUDITOR
 - Novos tempos de fase valem a partir do próximo ciclo; o deslocamento inicial do ciclo só vale ao reiniciar o servidor.
 - Uma ambulância só **não consegue parar** no vermelho se estiver mais perto da faixa que a distância de frenagem (p. ex.
   acelerada ou pausada muito perto); isso é registrado como evento de **erro** (limite físico do veículo simulado).
+
+## DEPLOY NO RENDER
+
+### Ambiente local
+
+O arquivo `.env.example` configura o ambiente local. Execute `python run.py`; o modo local cria credenciais de demonstração
+somente quando o banco ainda não possui usuários. O banco local fica em `data/onda_verde.db`.
+
+### Render gratuito
+
+1. No GitHub, mantenha a branch implantável como `main` e envie o repositório atualizado.
+2. No Render, escolha **New > Blueprint** e conecte o repositório. O arquivo `render.yaml` cria o Web Service.
+3. Cadastre manualmente as variáveis secretas solicitadas pelo Blueprint:
+   - `ONDA_VERDE_ADMIN_PASSWORD`: senha forte, com pelo menos 10 caracteres.
+   - `ONDA_VERDE_SECRET`: uma chave hexadecimal aleatória.
+4. Cadastre os comandos:
+   - Build: `pip install -r requirements.txt`
+   - Start: `gunicorn --workers 1 --threads 8 --bind 0.0.0.0:$PORT wsgi:app`
+5. Defina o Health Check Path como `/health`.
+6. Os logs ficam disponíveis na página **Logs** do serviço no Render.
+
+A configuração começa sem Persistent Disk. Neste plano, o SQLite pode ser perdido em reinícios ou novos deploys; os dados
+não têm garantia de persistência. Não use o diretório `/var/data` sem montar um disco nele.
+
+### Render pago com Persistent Disk
+
+1. Crie um Persistent Disk no Web Service e monte-o em `/var/data`.
+2. Cadastre `ONDA_VERDE_DATA=/var/data`.
+3. Garanta que a variável `ONDA_VERDE_SECRET` permaneça definida ou que o mesmo disco preserve `/var/data/secret.key`.
+4. Use o mesmo nome de serviço e caminho em todos os deploys.
+5. Faça backup periódico do arquivo `onda_verde.db` e de seus arquivos auxiliares WAL/SHM antes de operações críticas.
+
+### Variáveis relevantes no Render
+
+| Variável | Valor recomendado |
+|---|---|
+| `ONDA_VERDE_ENV` | `production` |
+| `ONDA_VERDE_HOST` | `0.0.0.0` |
+| `ONDA_VERDE_ADMIN_PASSWORD` | segredo cadastrado no painel |
+| `ONDA_VERDE_SECRET` | segredo cadastrado no painel |
+| `ONDA_VERDE_COOKIE_SECURE` | `1` |
+| `ONDA_VERDE_DATA` | `/var/data` somente com Persistent Disk |
+
+O diretório alternativo pode ser informado por `ONDA_VERDE_DB`, mas no deploy normal use `ONDA_VERDE_DATA` para manter
+juntos o banco e a chave secreta.
+
+### Verificação e atualização
+
+Após o deploy, abra `/health`; a resposta esperada é `{"status":"ok"}` com HTTP 200. Teste login, central, painel da
+ambulância e a rota SSE `/api/stream`. Para atualizar, envie commits para `main` e use **Manual Deploy > Deploy latest commit**
+no Render ou aguarde o deploy automático, se estiver habilitado.
+
+### Cuidados operacionais
+
+O Blueprint usa 1 worker, pois a simulação deve existir em um único processo com estado compartilhado. O SQLite está
+configurado com WAL e timeout de 30 segundos, mas continua limitado em escrita concorrente. SSE mantém uma assinatura
+por cliente e envia estados periódicos e heartbeats; proxy e rede devem preservar a resposta em streaming. SQLite sem
+disco persistente não garante dados entre reinícios, enquanto SSE e simulação exigem o Web Service ativo; o plano gratuito
+pode hibernar o serviço e interromper tanto as conexões quanto o motor local.

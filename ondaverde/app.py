@@ -4,6 +4,7 @@ import os
 import secrets
 import threading
 import time
+import atexit
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -17,6 +18,8 @@ from .recorder import EventBus, Recorder
 from .world import World
 
 STATIC = os.path.join(C.BASE_DIR, "static")
+_ACTIVE_RUNNER = None
+_RUNNER_LOCK = threading.Lock()
 
 
 class SnapshotCache:
@@ -73,18 +76,32 @@ class Runner(threading.Thread):
 def _secret():
     if os.environ.get("ONDA_VERDE_SECRET"):
         return os.environ["ONDA_VERDE_SECRET"]
-    os.makedirs(C.DATA_DIR, exist_ok=True)
+    os.makedirs(C.DATA_DIR, mode=0o700, exist_ok=True)
     if not os.path.exists(C.SECRET_FILE):
-        with open(C.SECRET_FILE, "w") as fh:
+        temp_file = f"{C.SECRET_FILE}.{os.getpid()}.tmp"
+        with open(temp_file, "x", encoding="ascii") as fh:
             fh.write(secrets.token_hex(32))
         try:
-            os.chmod(C.SECRET_FILE, 0o600)
+            os.chmod(temp_file, 0o600)
         except OSError:
             pass
-    return open(C.SECRET_FILE).read().strip()
+        try:
+            os.link(temp_file, C.SECRET_FILE)
+        except FileExistsError:
+            pass
+        finally:
+            try:
+                os.unlink(temp_file)
+            except FileNotFoundError:
+                pass
+    with open(C.SECRET_FILE, encoding="ascii") as fh:
+        value = fh.read().strip()
+    if len(value) < 32:
+        raise RuntimeError("A chave de sessão armazenada em disco é inválida.")
+    return value
 
 
-CSP = ("default-src 'self'; img-src 'self' data: blob: https://basemaps.cartocdn.com; "
+CSP = ("default-src 'self'; img-src 'self' data: blob: https://basemaps.cartocdn.com https://*.tile.openstreetmap.org; "
        "style-src 'self' 'unsafe-inline'; "
        "script-src 'self'; "
        "connect-src 'self' https://basemaps.cartocdn.com; "
@@ -114,8 +131,19 @@ def create_app(db_path=None, start_runner=True, secret=None, env=None, admin_pas
     world.emit("SISTEMA_INICIADO", f"Sistema Onda Verde iniciado ({'modo DEMONSTRAÇÃO local' if demo else 'modo produção'}): "
                                    f"{len(world.semaforos)} cruzamento(s), {len(world.routes)} rota(s) de referência.", "SUCESSO")
     if start_runner:
-        ctx.runner = Runner(world, stopping)
-        ctx.runner.start()
+        global _ACTIVE_RUNNER
+        with _RUNNER_LOCK:
+            if _ACTIVE_RUNNER is None or not _ACTIVE_RUNNER.is_alive():
+                ctx.runner = Runner(world, stopping)
+                ctx.runner.start()
+                _ACTIVE_RUNNER = ctx.runner
+
+    def shutdown_runner():
+        stopping.set()
+        if ctx.runner is not None:
+            ctx.runner.join(timeout=2.0)
+
+    atexit.register(shutdown_runner)
     app.register_blueprint(api_bp)
 
     @app.after_request
@@ -147,6 +175,14 @@ def create_app(db_path=None, start_runner=True, secret=None, env=None, admin_pas
 
     @app.get("/health")
     def health():
-        return {"status": "ok", "t_sim": round(world.t, 1)}
+        try:
+            db.query_one("SELECT 1 AS ok")
+        except Exception:
+            app.logger.exception("Health check: SQLite indisponivel")
+            return {"status": "error"}, 503
+        if ctx.runner is not None and not ctx.runner.is_alive():
+            app.logger.error("Health check: simulacao interrompida")
+            return {"status": "error"}, 503
+        return {"status": "ok"}
 
     return app

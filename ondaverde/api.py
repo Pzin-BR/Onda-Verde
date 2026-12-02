@@ -212,9 +212,7 @@ def me():
 @bp.get("/maps/config")
 @login_required()
 def maps_config():
-    if not C.CARTO_API_KEY:
-        raise WorldError("Configure ONDA_VERDE_CARTO_API_KEY no arquivo .env para carregar o mapa.", 503)
-    return jsonify({"api_key": C.CARTO_API_KEY})
+    return jsonify({"api_key": C.CARTO_API_KEY or ""})
 
 
 # ===================================================== estado em tempo real
@@ -265,7 +263,8 @@ def stream():
             c.bus.unsubscribe(q)
 
     return Response(gen(), mimetype="text/event-stream",
-                    headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Connection": "keep-alive"})
+                    headers={"Cache-Control": "no-cache, no-transform",
+                             "X-Accel-Buffering": "no", "Connection": "keep-alive"})
 
 
 @bp.get("/eventos")
