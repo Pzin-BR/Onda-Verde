@@ -96,7 +96,8 @@ def create_app(db_path=None, start_runner=True, secret=None, env=None, admin_pas
     demo = ((env or C.ENV) != "production")
     app = Flask(__name__, static_folder=STATIC, static_url_path="/static")
     app.config.update(SECRET_KEY=secret or _secret(), SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
-                      SESSION_COOKIE_SECURE=C.COOKIE_SECURE, PERMANENT_SESSION_LIFETIME=timedelta(hours=C.SESSION_HOURS),
+                      SESSION_COOKIE_SECURE=(C.COOKIE_SECURE or not demo),
+                      PERMANENT_SESSION_LIFETIME=timedelta(hours=C.SESSION_HOURS),
                       MAX_CONTENT_LENGTH=256 * 1024, SEND_FILE_MAX_AGE_DEFAULT=0, JSON_AS_ASCII=False)
     db = Database(db_path or C.DB_PATH)
     seed.seed_if_empty(db, demo=demo, admin_password=admin_password)

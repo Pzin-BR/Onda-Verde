@@ -2,30 +2,33 @@
 
 ```bash
 pip install -r requirements-dev.txt && playwright install chromium     # uma vez
-python -m pytest tests -q                    # tudo (117)
-python -m pytest tests -q -m "not browser"   # sem navegador (114)
-python -m pytest tests -q -m browser         # só navegador (3; ~3 min)
+python -m pytest tests -q                    # tudo (121)
+python -m pytest tests -q -m "not browser"   # sem navegador (118)
+python -m pytest tests -q -m browser         # só navegador (3)
 ```
 
 `pytest.ini` mostra o motivo de qualquer teste ignorado (`-ra`). Os testes de navegador são pulados, com aviso, se o Playwright ou
 o Chromium não estiverem instalados. Os demais usam tempo simulado (sem relógio real, sem servidor) e são determinísticos.
 
-**Execução final (117 coletados):** Python 3.12 — 117 aprovados, 0 reprovados, 0 ignorados. Python 3.10 — 114 aprovados, 0
-reprovados e os 3 de navegador **ignorados** (o Chromium do Playwright desse ambiente não pôde ser baixado; rodam no 3.12).
+**Execução da auditoria neste ambiente:** Python 3.15.2 — 121 aprovados, 0 reprovados e 0 ignorados; os três testes de
+navegador rodaram em Chromium 159.0.8154.6. Os fluxos E2E usam um grafo determinístico no limite do serviço Overpass;
+endpoints HTTP externos não foram parte dessa validação.
 
 | Arquivo | Testes | O que cobre |
 |---|--:|---|
 | `test_phase_engine.py` | 19 | ciclo normal exato, alternância segura, **fuzz** de prioridade (8 sementes × 3000 s), verde mínimo/retenção máxima, janela impossível, retorno ao normal, validação de tempos |
 | `test_vehicle_eta.py` | 9 | ETA cinemático e recálculo (velocidade, parada, pausa), parar no vermelho/retomar no verde, amarelo, integração com o motor |
-| `test_wave.py` | 12 | onda verde COM × SEM, ordem dos eventos, volta ao normal, janela perdida, **duas ambulâncias** (nível, ETA, ordem, mesma via, rotas reais do seed) |
-| `test_audit_regressions.py` | 25 | defeitos da auditoria (pausa na aproximação do vermelho, luz na faixa, dilema do amarelo, antecedência × velocidade, prazo/janela perdida, propriedade plano↔execução), novos eventos, painel = central, migração, retenção, georreferência, integridade referencial |
+| `test_wave.py` | 12 | onda verde COM × SEM, ordem dos eventos, volta ao normal, janela perdida, **duas ambulâncias** (nível, ETA, ordem, mesma via, rotas do seed) |
+| `test_audit_regressions.py` | 25 | regressões de frenagem, luz na faixa, dilema do amarelo, antecedência, prazo/janela perdida, propriedade plano↔execução, novos eventos, painel = central, migração, retenção, georreferência e integridade referencial |
 | `test_events_persistence.py` | 5 | todos os tipos de evento, persistência após reiniciar, atendimento órfão, dados de demonstração marcados, ausência de hardware |
 | `test_api_realtime.py` | 13 | SSE da central e do painel, isolamento da equipe, permissões, CRUD e validações, filtros de eventos |
-| `test_security.py` | 17 | modo local × produção, hash, sem credenciais no frontend/API, CSP e cabeçalhos, cookie, troca de senha, limite de tentativas, varredura de **todas** as rotas sem login, XSS, corpo gigante |
+| `test_security.py` | 18 | modo local × produção, hash, sem credenciais no frontend/API, CSP e cabeçalhos, cookie, troca de senha, limite de tentativas, varredura de **todas** as rotas sem login, XSS, corpo gigante |
 | `test_scenarios_reports.py` | 10 | experimento pareado e reprodutível, métricas conferidas contra o banco, avisos, relatórios CSV/PDF, histórico |
 | `test_static_contract.py` | 4 | toda URL chamada pelo JS existe; páginas e scripts servidos; ids únicos; sem dependência externa além dos tiles |
-| `test_e2e_browser.py` | 2 | central + painel atualizando sozinhos; responsividade (celular/tablet/desktop) e menu |
-| `test_integracao_completa.py` | 1 | **cenário de 21 passos** (login → cadastro → ocorrência → onda verde → eventos → painel → conclusão → histórico → comparação → relatórios) |
+| `test_e2e_browser.py` | 2 | fluxo real de chamado/aceite e atualizações nos painéis; responsividade (celular/tablet/desktop), navegação e menu |
+| `test_integracao_completa.py` | 1 | fluxo integrado de login → cadastro → chamado/aceite → rota → onda verde → destino hospitalar → histórico → comparação → relatórios |
+| `test_road_graph.py` | 1 | obtenção/fallback de rede viária e erros do Overpass |
+| `test_route_planner.py` | 2 | associação de nós do S8 e Dijkstra com espera única por cruzamento |
 
 ## Requisitos do TCC × testes
 
@@ -43,8 +46,9 @@ reprovados e os 3 de navegador **ignorados** (o Chromium do Playwright desse amb
 
 ## Os testes realmente detectam defeitos? (verificação por mutação)
 
-Injetei 37 defeitos deliberados no código de produção (cópias descartáveis) e rodei os testes pertinentes: **35 foram detectados;
-2 são equivalentes** (a alteração não muda o comportamento observável porque outro mecanismo já cobre: o *clamp* da faixa
+Registro histórico, não repetido nesta auditoria: foram injetados 37 defeitos deliberados no código de produção
+(cópias descartáveis) e os testes pertinentes detectaram 35; 2 são equivalentes (a alteração não muda o comportamento observável
+porque outro mecanismo já cobre: o *clamp* da faixa
 quando a frenagem máxima já basta, e a limpeza imediata de prioridade, que o passo seguinte do planejador repete). Quatro
-mutantes escaparam inicialmente por **fraqueza dos meus testes** (regra do amarelo, rota "real" mista, admin padrão em
+mutantes escaparam inicialmente por **fraqueza dos testes** (regra do amarelo, rota "real" mista, admin padrão em
 produção mascarado por outra trava, troca de senha barrada pelo motivo errado); os testes foram reforçados e passaram a detectá-los.

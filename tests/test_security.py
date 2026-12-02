@@ -90,7 +90,7 @@ def test_frontend_e_repositorio_nao_embutem_credenciais():
     env = open(os.path.join(ROOT, ".env.example"), encoding="utf-8").read()
     assert "ONDA_VERDE_ENV" in env and "admin123" not in env
     assert not re.search(r"^ONDA_VERDE_(SECRET|ADMIN_PASSWORD)=\S+", env, re.M)             # sem segredos preenchidos
-    assert not os.path.exists(os.path.join(ROOT, ".env"))
+    assert ".env" in open(os.path.join(ROOT, ".gitignore"), encoding="utf-8").read().splitlines()
 
 
 def test_paginas_nao_tem_script_inline_nem_handlers_inline():
@@ -108,7 +108,8 @@ def test_cabecalhos_de_seguranca(app, admin):
         assert "script-src 'self'" in csp and "frame-ancestors 'none'" in csp and "object-src 'none'" in csp
         assert "https://basemaps.cartocdn.com" in csp.split("img-src")[1].split(";")[0]
         assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
-        assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY" and h["Referrer-Policy"] == "same-origin"
+        assert h["X-Content-Type-Options"] == "nosniff" and h["X-Frame-Options"] == "DENY"
+        assert h["Referrer-Policy"] == "strict-origin-when-cross-origin"
     assert "no-store" in admin.get("/api/estado").headers["Cache-Control"]
 
 
@@ -117,6 +118,27 @@ def test_cookie_de_sessao_httponly_samesite_e_com_validade(app):
     ck = r.headers.get("Set-Cookie")
     assert "HttpOnly" in ck and "SameSite=Lax" in ck and re.search(r"Expires=|Max-Age=", ck)
     assert app.config["PERMANENT_SESSION_LIFETIME"].total_seconds() > 0
+
+
+def test_cookie_de_sessao_tem_secure_em_producao(tmp_path, monkeypatch):
+    from ondaverde import config as C
+
+    monkeypatch.setattr(C, "COOKIE_SECURE", False)
+    monkeypatch.setattr(C, "ADMIN_USER", "audit_admin")
+    app = create_app(str(tmp_path / "production.db"), start_runner=False, secret="test", env="production",
+                     admin_password="Audit-Password-2026")
+    try:
+        assert app.config["SESSION_COOKIE_SECURE"] is True
+        response = app.test_client().post(
+            "/api/auth/login",
+            json={"tipo": "ADMIN", "usuario": "audit_admin", "senha": "Audit-Password-2026"},
+            headers=H,
+        )
+        assert response.status_code == 200
+        assert "Secure" in response.headers["Set-Cookie"]
+    finally:
+        app.extensions["ov"].stopping.set()
+        app.extensions["ov"].db.close()
 
 
 def test_logout_encerra_a_sessao(admin):

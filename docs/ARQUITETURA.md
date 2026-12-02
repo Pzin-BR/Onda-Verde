@@ -84,7 +84,7 @@ exibem a proveniência; bancos antigos são migrados sem alterar cadastros perso
 - **Modos:** `local` (demonstração; admin/ambulâncias de demonstração; só escuta em 127.0.0.1) e `production` (nenhuma credencial
   padrão; exige `ONDA_VERDE_ADMIN_PASSWORD` ≥ 10 caracteres; não cria ambulâncias de demonstração).
 - Senhas e PINs apenas como *hash* (Werkzeug/scrypt); a API nunca devolve hash, senha ou PIN; o frontend não embute credenciais.
-- Sessão assinada, `HttpOnly`, `SameSite=Lax`, com validade (8 h) e `Secure` opcional; troca de senha do administrador.
+- Sessão assinada, `HttpOnly`, `SameSite=Lax`, com validade (8 h); `Secure` é obrigatório em `production` e configurável em `local`; troca de senha do administrador.
 - Limite de 8 falhas de login por minuto por IP e por conta (zera após sucesso).
 - Mutações exigem o cabeçalho `X-Requested-With` (CSRF); corpo limitado a 256 KB; entradas validadas (tipos, faixas, NaN/inf).
 - Cabeçalhos: `Content-Security-Policy` (sem script inline nem `eval`), `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`,

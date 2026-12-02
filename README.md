@@ -6,7 +6,7 @@ cruzamentos, sempre respeitando as regras de segurança do ciclo semafórico. A 
 do backend**; por isso comparar **SEM × COM onda verde** tem significado: a diferença de tempo vem de quantas vezes ela
 precisou parar.
 
-> Tudo o que se move ou muda aqui é simulado. A rede de 9 cruzamentos, as rotas e as 3 ambulâncias iniciais são **dados de
+> Tudo o que se move ou muda aqui é simulado. A rede de 10 cruzamentos, as rotas e as 3 ambulâncias iniciais são **dados de
 > demonstração** (selo `DEMO`). Os cruzamentos seed usam coordenadas aproximadas de locais semaforizados documentados;
 > não representam levantamento municipal. Veja [Dados reais × fictícios](#dados-reais--fictícios).
 
@@ -45,9 +45,19 @@ Detalhes em [`docs/ARQUITETURA.md`](docs/ARQUITETURA.md) e [`docs/ALGORITMOS.md`
 
 ## Instalação
 
-```bash
-python -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
-pip install -r requirements.txt                          # execução (Flask, ReportLab, Matplotlib)
+**Windows (PowerShell):**
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+**Linux/macOS:**
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
 ```
 
 ## Configuração
@@ -62,7 +72,7 @@ O roteador usa dados viários do OpenStreetMap e calcula o caminho localmente co
 | `ONDA_VERDE_HOST` / `PORT` | `127.0.0.1` / `5000` | o modo local recusa iniciar fora de 127.0.0.1 |
 | `ONDA_VERDE_DATA` | `data` | pasta do banco SQLite |
 | `ONDA_VERDE_SECRET` | gerada em `data/secret.key` | chave de assinatura das sessões |
-| `ONDA_VERDE_COOKIE_SECURE` | `0` | use `1` se servir por HTTPS |
+| `ONDA_VERDE_COOKIE_SECURE` | `0` local; `1` em `production` | em produção o atributo `Secure` é obrigatório; sirva somente por HTTPS |
 | `ONDA_VERDE_RETENTION_DAYS` | `0` | `0` preserva registros; `N` habilita retenção do ciclo ocioso |
 | `ONDA_VERDE_CARTO_API_KEY` | — | chave de basemaps CARTO usada para carregar os tiles no mapa |
 | `ONDA_VERDE_OSM_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | serviço que fornece dados de ruas ao roteador; opcional |
@@ -77,6 +87,7 @@ por 24 horas no processo. O traçado respeita a geometria e o sentido das ruas d
 python run.py        # http://127.0.0.1:5000
 ```
 
+No Windows PowerShell, sem ativar o ambiente virtual, use `.\.venv\Scripts\python.exe run.py`.
 O banco é criado em `data/onda_verde.db` e **persiste entre reinicializações** (para zerar, apague a pasta `data/`).
 Bancos de versões anteriores são migrados automaticamente, sem perda de dados.
 
@@ -132,7 +143,7 @@ executadas. Números de referência e definições das métricas: [`docs/ALGORIT
 
 ## Dados reais × fictícios
 
-- Os nove cruzamentos do seed usam nomes de locais semaforizados documentados em Bagé, mas suas coordenadas são **aproximadas**
+- Os dez cruzamentos do seed usam nomes de locais semaforizados documentados em Bagé, mas suas coordenadas são **aproximadas**
   a partir de referências públicas próximas. A interface identifica essa condição com `APROXIMADO`; base, hospitais e ocorrência
   continuam sendo pontos de demonstração `FICTÍCIO`.
 - As rotas cadastradas continuam como referências para experimentos. No atendimento, o algoritmo Dijkstra pesquisa o menor tempo estimado no grafo de ruas OpenStreetMap, respeitando vias de mão única e limites de velocidade conhecidos. Uma rota pode evitar semáforos; só há espera simulada nos cruzamentos semaforizados que o caminho realmente atravessa.
@@ -152,13 +163,23 @@ executadas. Números de referência e definições das métricas: [`docs/ALGORIT
 
 ## Testes
 
-```bash
-pip install -r requirements-dev.txt      # + pytest e playwright
-playwright install chromium              # só para os 3 testes de navegador
-python -m pytest tests -q                # 117 testes (ou: -m "not browser" para 114, sem navegador)
+**Windows PowerShell (sem ativar o ambiente virtual):**
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe -m pytest tests -q
 ```
 
-Resultado da execução final: ver [`docs/AUDITORIA.md`](docs/AUDITORIA.md) e [`docs/TESTES.md`](docs/TESTES.md).
+**Linux/macOS, depois de ativar `.venv`:**
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m playwright install chromium
+python -m pytest tests -q                 # 121 testes; -m "not browser" exclui os 3 de navegador
+```
+
+Resultado da execução auditada: ver [`AUDITORIA_FINAL_TCC.md`](AUDITORIA_FINAL_TCC.md) e [`docs/TESTES.md`](docs/TESTES.md).
 
 ## Estrutura
 
@@ -168,7 +189,7 @@ ondaverde/   phase_engine.py  wave.py  vehicle.py  world.py  geo.py        núcl
              database.py  recorder.py  metrics.py  experiments.py  reports.py  seed.py   dados e resultados
              api.py  app.py  config.py                                       servidor, API, segurança
              static/  (login, central, painel da ambulância; vendor/ = Chart.js)
-tests/       117 testes · docs/  ARQUITETURA · ALGORITMOS · TESTES · AUDITORIA
+tests/       121 testes · docs/  ARQUITETURA · ALGORITMOS · TESTES · AUDITORIA
 ```
 
 ## Limitações

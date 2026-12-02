@@ -1,4 +1,5 @@
 """Itens 11 e 12 — registro de todos os eventos e persistência após reiniciar."""
+from ondaverde import config as C
 from ondaverde import seed
 from ondaverde.app import create_app
 from ondaverde.database import Database
@@ -21,12 +22,12 @@ def test_todos_os_tipos_de_evento_do_enunciado_sao_gerados_e_persistidos(tmp_pat
     # janela perdida garantida: S1 recém-aberto para a via oposta com a ambulância colada nele
     for s in w.engine.x.values():
         s.phase, s.phase_start = "P_GREEN", w.t
-    aid = c.post("/api/atendimentos", json={"ambulancia": "AMB-01", "rota_id": "ROTA_A"}, headers=H).json["id"]
+    aid = w.start_atendimento("AMB-01", "ROTA_A")
     x = w.engine.x["S1"]; x.phase, x.phase_start = "T_GREEN", w.t
-    v = w.vehicles["AMB-01"]; v.s, v.v = 292.0, 16.0
+    v = w.vehicles["AMB-01"]; v.s, v.v = v.geo.stops[0]["s"] - C.STOP_LINE_M - 4, 16.0
     for _ in range(30):
         w.step(0.1)
-    c.post(f"/api/atendimentos/{aid}/velocidade", json={"velocidade_kmh": 50}, headers=H)
+    w.set_speed("AMB-01", 50)
     c.post(f"/api/atendimentos/{aid}/parada", json={"duracao_s": 3}, headers=H)
     c.post(f"/api/atendimentos/{aid}/pausar", headers=H); w.step(0.1)
     c.post(f"/api/atendimentos/{aid}/retomar", headers=H)
@@ -41,7 +42,7 @@ def test_todos_os_tipos_de_evento_do_enunciado_sao_gerados_e_persistidos(tmp_pat
     assert ctx.db.query_one("SELECT COUNT(*) n FROM mudancas_fase")["n"] > 0
     assert ctx.db.query_one("SELECT COUNT(*) n FROM telemetria WHERE atendimento_id=?", (aid,))["n"] > 20
     assert ctx.db.query_one("SELECT COUNT(*) n FROM etas WHERE atendimento_id=?", (aid,))["n"] > 20
-    assert ctx.db.query_one("SELECT COUNT(*) n FROM passagens WHERE atendimento_id=?", (aid,))["n"] == 6
+    assert ctx.db.query_one("SELECT COUNT(*) n FROM passagens WHERE atendimento_id=?", (aid,))["n"] == len(ctx.db.get_rota("ROTA_A")["paradas"])
 
 
 def test_dados_persistem_apos_reiniciar_o_servidor(tmp_path):
@@ -51,8 +52,8 @@ def test_dados_persistem_apos_reiniciar_o_servidor(tmp_path):
     c.post("/api/auth/login", json={"tipo": "ADMIN", "usuario": "admin", "senha": "admin123"}, headers=H)
     c.post("/api/ambulancias", json={"codigo": "AMB-55", "nome": "Persistente", "pin": "5555"}, headers=H)
     c.post("/api/semaforos", json={"lat": -31.33, "lon": -54.1, "via_principal": "A", "via_transversal": "B"}, headers=H)
-    aid = c.post("/api/atendimentos", json={"ambulancia": "AMB-55", "rota_id": "ROTA_C"}, headers=H).json["id"]
     w = app.extensions["ov"].world
+    aid = w.start_atendimento("AMB-55", "ROTA_C")
     while w.vehicles:
         w.step(0.1)
     antes = app.extensions["ov"].db.get_atendimento(aid)
@@ -62,10 +63,10 @@ def test_dados_persistem_apos_reiniciar_o_servidor(tmp_path):
     app2 = create_app(path, start_runner=False, secret="x")                           # "reinício"
     db2 = app2.extensions["ov"].db
     assert db2.get_ambulancia("AMB-55")["nome"] == "Persistente"
-    assert db2.get_semaforo("S10") is not None
+    assert db2.get_semaforo("S11") is not None
     assert db2.get_atendimento(aid)["duracao_s"] == antes["duracao_s"]
     assert db2.query_one("SELECT COUNT(*) n FROM eventos")["n"] >= n_ev
-    assert db2.query_one("SELECT COUNT(*) n FROM passagens WHERE atendimento_id=?", (aid,))["n"] == 3
+    assert db2.query_one("SELECT COUNT(*) n FROM passagens WHERE atendimento_id=?", (aid,))["n"] == len(db2.get_rota("ROTA_C")["paradas"])
     # não recria os dados de demonstração por cima
     assert db2.query_one("SELECT COUNT(*) n FROM ambulancias WHERE codigo='AMB-01'")["n"] == 1
     assert app2.extensions["ov"].world.event_count == db2.query_one("SELECT COUNT(*) n FROM eventos WHERE origem='LIVE'")["n"]
@@ -96,7 +97,7 @@ def test_sem_nenhuma_dependencia_de_hardware_no_codigo():
     proibidos = re.compile(r"esp32|arduino|rfid|mfrc522|encoder|ssid|\.ino\b|requests\.post\(.*http", re.I)
     achados = []
     for base, _, files in os.walk(root):
-        if any(p in base for p in ("vendor", "__pycache__", ".git", "data", ".pytest_cache", "docs")):
+        if any(p in base for p in ("vendor", "__pycache__", ".git", ".venv", "data", ".pytest_cache", "docs")):
             continue
         for f in files:
             if f.endswith((".py", ".js", ".html", ".css")) and f != "test_events_persistence.py":
@@ -104,7 +105,8 @@ def test_sem_nenhuma_dependencia_de_hardware_no_codigo():
                 for m in proibidos.finditer(txt):
                     linha = txt[:m.start()].count("\n") + 1
                     ctxt = txt.splitlines()[linha - 1]
-                    if "substitui a identificação por RFID" in ctxt or "sem RFID" in ctxt or "sem hardware" in ctxt:
+                    if ("substitui a identificação por RFID" in ctxt or "sem RFID" in ctxt
+                            or "sem hardware" in ctxt or "implementação Arduino poderá substituir esta classe" in ctxt):
                         continue
                     achados.append((f, linha, ctxt.strip()[:90]))
     assert not achados, achados

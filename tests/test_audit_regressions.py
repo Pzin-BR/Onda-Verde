@@ -3,6 +3,7 @@ import random
 
 import pytest
 
+from ondaverde import config as C
 from conftest import H, types
 from ondaverde.geo import RouteGeometry
 from ondaverde.vehicle import Vehicle
@@ -91,10 +92,12 @@ def test_toda_passagem_sem_onda_tem_janela_perdida_declarada(db, make_world):
     verde, o sistema tinha declarado janela perdida ali. (Antes: 1 % das passagens ficavam sem explicação.)"""
     sids = [s["id"] for s in db.list_semaforos()]
     total = sem_explicacao = declaradas = 0
+    route_ids = ("ROTA_A", "ROTA_B", "ROTA_C")
+    esperado = sum(len(db.get_rota(route_ids[k % 3])["paradas"]) for k in range(25))
     for k in range(25):
         rng = random.Random(5000 + k)
         w = make_world({s: rng.uniform(0, 60) for s in sids})
-        aid = w.start_atendimento("AMB-01", ("ROTA_A", "ROTA_B", "ROTA_C")[k % 3], "COM_ONDA_VERDE", "ALTA", (40, 60, 80)[k % 3])
+        aid = w.start_atendimento("AMB-01", route_ids[k % 3], "COM_ONDA_VERDE", "ALTA", (40, 60, 80)[k % 3])
         w.run_until_idle()
         for p in db.query("SELECT * FROM passagens WHERE atendimento_id=?", (aid,)):
             total += 1
@@ -102,18 +105,21 @@ def test_toda_passagem_sem_onda_tem_janela_perdida_declarada(db, make_world):
                 declaradas += 1
                 if not p["janela_perdida"]:
                     sem_explicacao += 1
-    assert total > 100 and sem_explicacao == 0
+    assert total == esperado and sem_explicacao == 0
 
 
 def test_caso_reproduzivel_verde_minimo_impede_a_onda_e_a_janela_perdida_e_declarada(db, make_world):
-    sids = [s["id"] for s in db.list_semaforos()]
-    rng = random.Random(5000)
-    w = make_world({s: rng.uniform(0, 60) for s in sids})
+    w = make_world({s["id"]: 0.0 for s in db.list_semaforos()})
     aid = w.start_atendimento("AMB-01", "ROTA_A", "COM_ONDA_VERDE", "ALTA", 40)
+    stop = w.vehicles["AMB-01"].geo.stops[0]
+    x = w.engine.x[stop["id"]]
+    x.phase, x.phase_start = "T_GREEN", w.t
+    v = w.vehicles["AMB-01"]
+    v.s, v.v, v.next_idx = stop["s"] - C.STOP_LINE_M - 30, 10.0, 0
     w.run_until_idle()
-    p = db.query_one("SELECT * FROM passagens WHERE atendimento_id=? AND semaforo_id='S1'", (aid,))
+    p = db.query_one("SELECT * FROM passagens WHERE atendimento_id=? AND semaforo_id=?", (aid, stop["id"]))
     assert p["parou"] and p["luz_na_passagem"] == "VERDE" and p["janela_perdida"] == 1
-    ev = [e for e in types(w, "JANELA_PERDIDA") if e["semaforo_id"] == "S1"]
+    ev = [e for e in types(w, "JANELA_PERDIDA") if e["semaforo_id"] == stop["id"]]
     assert ev and ev[0]["ambulancia"] == "AMB-01" and "não foi forçado" in ev[0]["descricao"]
 
 
@@ -169,8 +175,10 @@ def test_eventos_de_solicitacao_parada_retomada_posicao_e_vermelho_inevitavel(db
     # vermelho inevitável vira ERRO e conta nos alertas
     w3 = make_world({s["id"]: 0.0 for s in db.list_semaforos()})
     w3.start_atendimento("AMB-01", "ROTA_A", "SEM_ONDA_VERDE")
-    x = w3.engine.x["S1"]; x.phase, x.phase_start = "T_GREEN", w3.t
-    v = w3.vehicles["AMB-01"]; v.s, v.v = 280.0, 16.0                       # 4 m da faixa a 58 km/h
+    v = w3.vehicles["AMB-01"]
+    stop = v.geo.stops[0]
+    x = w3.engine.x[stop["id"]]; x.phase, x.phase_start = "T_GREEN", w3.t
+    v.s, v.v = stop["s"] - C.STOP_LINE_M - 4, 16.0                         # 4 m da faixa a 58 km/h
     while w3.vehicles:
         w3.step(0.1)
     erro = [e for e in types(w3, "PASSAGEM") if e["severidade"] == "ERRO"]
@@ -180,7 +188,7 @@ def test_eventos_de_solicitacao_parada_retomada_posicao_e_vermelho_inevitavel(db
 
 def test_painel_da_ambulancia_e_central_recebem_os_mesmos_dados(app, admin, ctx):
     from conftest import crew
-    admin.post("/api/atendimentos", json={"ambulancia": "AMB-01", "rota_id": "ROTA_A"}, headers=H)
+    aid = ctx.world.start_atendimento("AMB-01", "ROTA_A")
     for _ in range(150):
         ctx.world.step(0.1)
     a_central = [a for a in admin.get("/api/estado").json["ambulancias"] if a["codigo"] == "AMB-01"][0]
@@ -250,12 +258,13 @@ def test_migracao_de_banco_da_v6_preserva_dados_e_acrescenta_georef(tmp_path):
 
 # ---- proveniência: real x fictício
 def test_georreferencia_real_x_ficticia(admin, ctx):
-    assert all(s["georef"] == "FICTICIO" for s in admin.get("/api/semaforos").json)
-    assert all(r["georef"] == "FICTICIO" for r in admin.get("/api/rotas").json)
-    assert all(s["georef"] == "FICTICIO" for s in admin.get("/api/estado").json["semaforos"])
+    assert all(s["georef"] == "APROXIMADO" for s in admin.get("/api/semaforos").json)
+    assert all(r["georef"] == "APROXIMADO" for r in admin.get("/api/rotas").json)
+    assert all(s["georef"] == "APROXIMADO" for s in admin.get("/api/estado").json["semaforos"])
     assert admin.post("/api/semaforos", json={"lat": -31.3, "lon": -54.1, "georef": "TALVEZ"}, headers=H).status_code == 400
     sid = admin.post("/api/semaforos", json={"lat": -31.33, "lon": -54.10, "georef": "REAL"}, headers=H).json["id"]
     fic = admin.post("/api/semaforos", json={"lat": -31.34, "lon": -54.10}, headers=H).json["id"]                # fictício (padrão)
+    assert {s["id"]: s["georef"] for s in admin.get("/api/semaforos").json}[fic] == "FICTICIO"
     assert {s["id"]: s["georef"] for s in admin.get("/api/semaforos").json}[sid] == "REAL"
     L = lambda i, g: admin.post("/api/locais", json={"id": i, "nome": i, "lat": -31.33, "lon": -54.11, "georef": g}, headers=H)
     assert L("PA", "REAL").status_code == 201 and L("PB", "REAL").status_code == 201 and L("PC", "FICTICIO").status_code == 201

@@ -48,8 +48,8 @@ A cada passo, para cada ambulância COM onda verde e cada cruzamento ainda não 
 4. **Passagem**: registra luz, espera, ETA previsto×real; encerra a prioridade **daquele** cruzamento (`PRIORIDADE_ENCERRADA`) e
    recalcula os seguintes. Ao terminar o atendimento todos os pedidos caem e o sistema volta a NORMAL.
 
-**Coordenação entre cruzamentos da rota:** todos os cruzamentos dentro do horizonte são tratados juntos no mesmo passo
-(na demonstração, S1–S5 recebem prioridade já no 1º instante), cada um cortando a via oposta no último momento seguro.
+**Coordenação entre cruzamentos da rota:** todos os cruzamentos dentro do horizonte (ETA ≤ 90 s) são tratados juntos no
+mesmo passo, cada um cortando a via oposta no último momento seguro.
 
 **Várias ambulâncias no mesmo cruzamento:**
 - mesma via → sem conflito, janelas unidas, todas passam no mesmo verde;
@@ -87,8 +87,21 @@ Assim o tempo de viagem **emerge** do comportamento real dos semáforos (nada é
   *redução* = (tempo_SEM − tempo_COM) / tempo_SEM × 100.
 - Atendimentos interrompidos não entram nas médias; com poucos dados o sistema avisa (nunca inventa números).
 
-Resultados de referência do código final (rede de demonstração, 60 km/h, fases iniciais aleatórias, **20 repetições pareadas por
-rota, semente 2026**; reproduzíveis na tela *Resultados*):
+Resultados atuais medidos em SQLite em memória isolado (rede demo atual, 60 km/h, **20 pares por rota, semente 2026**).
+São métricas simuladas, não tempos de trânsito real:
+
+| Rota | Tempo médio SEM → COM | Redução das médias | Redução pareada média | Tempo parado SEM → COM | Paradas/atendimento SEM → COM | Onda cumprida SEM → COM | Janelas perdidas COM | Erro absoluto médio do ETA SEM → COM |
+|---|---|---:|---:|---|---|---|---:|---|
+| ROTA_A | 230,48 → 203,44 s | 11,7 % | 11,5 % | 18,30 → 0,00 s | 1,75 → 0,00 | 50,0 % → 100 % (40/80 → 80/80) | 17 | 3,388 → 0,313 s |
+| ROTA_B | 182,14 → 160,09 s | 12,1 % | 11,4 % | 15,45 → 0,03 s | 1,30 → 0,10 | 53,3 % → 96,7 % (32/60 → 58/60) | 13 | 3,318 → 0,293 s |
+| ROTA_C | 182,44 → 153,95 s | 15,6 % | 15,0 % | 19,83 → 0,00 s | 1,40 → 0,00 | 48,3 % → 100 % (29/60 → 60/60) | 8 | 3,699 → 0,092 s |
+
+O COM reduziu as médias de duração em 11,7–15,6 % nesta amostra, mas o resultado depende da fase inicial e dos parâmetros
+simulados; não garante o mesmo ganho em toda execução. Algumas janelas perdidas não implicam parada: a primeira métrica verifica
+se era possível abrir a fase no prazo; "onda cumprida" verifica passagem no verde sem parar.
+
+**Resultados históricos da versão anterior (não usar como resultado atual):** rede de demonstração, 60 km/h, 20 repetições
+pareadas por rota, semente 2026:
 
 | Rota | Tempo SEM → COM | Redução (médias) | Redução pareada (média ± desvio; mín–máx) | Tempo parado | Paradas/atend. | Espera por parada | Onda cumprida SEM → COM | Janelas perdidas (COM) | Erro abs. do ETA COM (SEM) |
 |---|---|---|---|---|---|---|---|---|---|
@@ -96,7 +109,7 @@ rota, semente 2026**; reproduzíveis na tela *Resultados*):
 | ROTA_B | 153,6 → 123,7 s | **19,4 %** | 18,1 ± 10,7 % (0,0–33,8) | 19,6 → 0,0 s | 1,90 → 0,05 | 10,3 → 0,3 s | 43,8 % → 98,8 % (79/80) | 6 | 0,21 s (3,50 s) |
 | ROTA_C | 99,1 → 72,3 s | **27,1 %** | 24,7 ± 13,5 % (0,0–49,5) | 18,2 → 0,0 s | 1,45 → 0,00 | 12,6 → 0,0 s | 45,0 % → 100 % (60/60) | 5 | 0,15 s (3,77 s) |
 
-Leituras honestas desses números:
+Leituras do conjunto histórico (não representam os resultados atuais da tabela acima):
 - O ganho médio é de ≈ 19–27 %, mas varia muito entre repetições (desvio ≈ 11–14 pontos): quando a fase inicial já é favorável, o
   ganho é ≈ 0. É resultado **de simulação** e depende dos parâmetros (tempos de fase, distâncias, velocidade).
 - O erro do ETA no cenário SEM é maior porque o ETA assume via livre e ali a ambulância para em vermelhos.

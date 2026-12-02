@@ -1,4 +1,7 @@
-# Auditoria técnica da V6 — relatório
+> **Relatório histórico da V6.** Os números e achados abaixo são de uma auditoria anterior e não descrevem a execução atual.
+> Para os resultados verificados nesta auditoria, consulte [`../AUDITORIA_FINAL_TCC.md`](../AUDITORIA_FINAL_TCC.md).
+
+# Auditoria técnica da V6 — relatório histórico
 
 Escopo: código da V6 (≈ 3,3 mil linhas de Python de produção e ≈ 1,7 mil de testes; ≈ 0,9 mil de JavaScript). Método: execução da suíte, injeção de defeitos nos testes, simulação
 aleatória em massa dos algoritmos (≈ 440 atendimentos com ações aleatórias do operador), varredura estática (vulture, ESLint),

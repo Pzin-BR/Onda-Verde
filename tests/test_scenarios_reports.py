@@ -110,11 +110,12 @@ def test_pdf_vazio_nao_quebra(db):
 
 
 def test_historico_detalhe_tem_posicao_velocidade_etas_e_passagens(admin, ctx):
-    admin.post("/api/atendimentos", json={"ambulancia": "AMB-01", "rota_id": "ROTA_A"}, headers=H)
+    ctx.world.start_atendimento("AMB-01", "ROTA_A")
     while ctx.world.vehicles:
         ctx.world.step(0.1)
     d = admin.get("/api/atendimentos/1").json
-    assert d["atendimento"]["status"] == "CONCLUIDO" and len(d["passagens"]) == 6
+    assert d["atendimento"]["status"] == "CONCLUIDO"
+    assert len(d["passagens"]) == len(ctx.db.get_rota("ROTA_A")["paradas"])
     assert len(d["telemetria"]) > 100 and d["etas"] and d["mudancas_fase"] and d["eventos"]
     assert {"posicao_m", "velocidade_mps", "lat", "lon"} <= set(d["telemetria"][0])
     assert d["passagens"][0]["erro_s"] is not None

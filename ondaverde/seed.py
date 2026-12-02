@@ -3,7 +3,7 @@
 Dados de DEMONSTRAÇÃO (cadastros iniciais). Todos são gravados com demo=1 e aparecem na interface com o
 selo "DEMO". São apenas cadastros: nenhum resultado, atendimento ou métrica é criado de antemão.
 
-Os cruzamentos abaixo usam as coordenadas informadas para os pontos reais pelo administrador do projeto.
+Os cruzamentos abaixo têm coordenadas aproximadas baseadas em referências públicas; não são levantamento preciso.
 """
 from . import config as C
 from .geo import haversine_m
@@ -88,7 +88,7 @@ def seed_if_empty(db, demo=None, admin_user=None, admin_password=None):
             db.save_semaforo({"id": sid, "nome": nome, "lat": lat, "lon": lon, "via_principal": vp, "via_transversal": vt,
                               "verde_principal_s": 25, "verde_transversal_s": 18, "amarelo_s": 3, "entrelinha_s": 2,
                               "verde_minimo_s": 8, "retencao_max_s": 45, "deslocamento_s": off,
-                              "georef": "REAL", "demo": 1})
+                              "georef": "APROXIMADO", "demo": 1})
         loc = {l[0]: (l[3], l[4]) for l in LOCAIS}
         sem = {s[0]: (s[2], s[3]) for s in SEMAFOROS}
         for rid, nome, o, d, stops in ROTAS:
@@ -109,14 +109,14 @@ def seed_if_empty(db, demo=None, admin_user=None, admin_password=None):
             if row and row.get("demo") and ainda_legado:
                 db.save_semaforo({**row, "nome": nome, "lat": lat, "lon": lon,
                                   "via_principal": vp, "via_transversal": vt,
-                                  "georef": "REAL"}, create=False)
+                                  "georef": "APROXIMADO"}, create=False)
             elif row is None and db.query_one("SELECT 1 FROM semaforos WHERE demo = 1 LIMIT 1"):
                 db.save_semaforo({"id": sid, "nome": nome, "lat": lat, "lon": lon,
                                   "via_principal": vp, "via_transversal": vt,
                                   "verde_principal_s": 25, "verde_transversal_s": 18,
                                   "amarelo_s": 3, "entrelinha_s": 2, "verde_minimo_s": 8,
                                   "retencao_max_s": 45, "deslocamento_s": off,
-                                  "georef": "REAL", "demo": 1})
+                                  "georef": "APROXIMADO", "demo": 1})
         # Recalcula distâncias das rotas originais de demonstração após mover os pontos.
         loc = {l["id"]: l for l in db.list_locais()}
         sem = {s["id"]: (s["lat"], s["lon"]) for s in db.list_semaforos() if s["id"] in seeded_ids}
