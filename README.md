@@ -103,6 +103,35 @@ Bancos de versões anteriores são migrados automaticamente, sem perda de dados.
 Troque a senha do administrador em **Alterar senha** (menu lateral); o sistema avisa enquanto a senha de demonstração estiver
 em uso. Senhas e PINs são guardados apenas como *hash*. Em `production` essas credenciais não existem.
 
+### Criar e acessar uma ambulância no Render
+
+Em `ONDA_VERDE_ENV=production`, o sistema não cria automaticamente a ambulância `AMB-01` nem outra conta de demonstração.
+Cada ambulância precisa ser cadastrada depois da primeira inicialização:
+
+1. Abra a aplicação do Render e faça login com o administrador configurado por `ONDA_VERDE_ADMIN_USER` e
+   `ONDA_VERDE_ADMIN_PASSWORD`.
+2. No menu lateral, acesse **Ambulâncias**.
+3. Clique em **Nova ambulância**.
+4. Informe um identificador com 2 a 20 caracteres, por exemplo `AMB-01`.
+5. Informe o nome e, opcionalmente, a placa.
+6. Selecione o tipo da ambulância.
+7. Informe um PIN numérico com 4 a 8 dígitos, por exemplo `1234`.
+8. Clique em **Salvar**.
+
+Depois faça logout e selecione a aba **Equipe da ambulância** na tela de login. Informe o mesmo identificador e PIN cadastrados.
+Um login correto abre exclusivamente o painel de `/ambulancia`; o perfil de equipe não possui acesso administrativo.
+
+Os PINs são armazenados como hash no SQLite. Para trocar o PIN, o administrador deve editar a ambulância e preencher o campo
+PIN com o novo valor. Não use a senha administrativa no campo PIN.
+
+**Operação da ambulância:**
+
+1. O administrador acessa a **Central de monitoramento**.
+2. Em **Enviar chamado à ambulância**, seleciona a ambulância cadastrada e o local.
+3. O chamado é enviado e aparece no painel da equipe.
+4. A equipe faz login e aceita ou recusa o chamado.
+5. Após aceitar, a equipe acompanha rota, posição, velocidade, ETA e estado da onda verde.
+
 ## Como iniciar uma ocorrência
 
 1. Entre como `admin` → **Central de monitoramento** → cartão **Enviar chamado à ambulância**.
@@ -243,6 +272,15 @@ não têm garantia de persistência. Não use o diretório `/var/data` sem monta
 | `ONDA_VERDE_COOKIE_SECURE` | `1` |
 | `ONDA_VERDE_DATA` | `/var/data` somente com Persistent Disk |
 
+Para gerar `ONDA_VERDE_SECRET`, execute localmente:
+
+```sh
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Cadastre o resultado inteiro como variável `ONDA_VERDE_SECRET` no painel **Environment** do Render. Esses são 64 caracteres
+hexadecimais, não são necessários a cada reinício e não devem ser publicados em código ou commits.
+
 O diretório alternativo pode ser informado por `ONDA_VERDE_DB`, mas no deploy normal use `ONDA_VERDE_DATA` para manter
 juntos o banco e a chave secreta.
 
@@ -251,6 +289,41 @@ juntos o banco e a chave secreta.
 Após o deploy, abra `/health`; a resposta esperada é `{"status":"ok"}` com HTTP 200. Teste login, central, painel da
 ambulância e a rota SSE `/api/stream`. Para atualizar, envie commits para `main` e use **Manual Deploy > Deploy latest commit**
 no Render ou aguarde o deploy automático, se estiver habilitado.
+
+### Criar a primeira conta de ambulância após o deploy
+
+O primeiro ambiente de produção começa sem ambulâncias cadastradas. Entre com o administrador configurado por
+`ONDA_VERDE_ADMIN_PASSWORD`, acesse **Ambulâncias**, clique em **Nova ambulância** e cadastre identificador e PIN numérico.
+Depois faça logout, abra a aba **Equipe da ambulância** e use o identificador cadastrado.
+
+Exemplo de cadastro:
+
+| Campo | Valor |
+|---|---|
+| Identificador | `AMB-01` |
+| Nome | `Ambulância 01` |
+| Tipo | `USA` |
+| PIN | `1234` |
+
+No ambiente local, `AMB-01 / 1111`, `AMB-02 / 2222` e `AMB-03 / 3333` são contas de demonstração. Essas contas não são
+criadas em produção e não devem ser utilizadas fora do ambiente local.
+
+Se o login da equipe retornar “Credenciais inválidas”:
+
+- Confirme que `ONDA_VERDE_ENV=production` está ativo.
+- Confirme que a ambulância foi criada pelo administrador após o deploy.
+- Confirme que o banco contém o cadastro e que a ambulância está ativa.
+- Digite o identificador em maiúsculas, sem espaços, por exemplo `AMB-01`.
+- Digite apenas o PIN numérico cadastrado.
+- Verifique se o serviço perdeu o banco: sem Persistent Disk, cadastros e alterações podem desaparecer em reinícios.
+- Configure `ONDA_VERDE_COOKIE_SECURE=1` e acesse o Render por HTTPS.
+
+Para operar uma ambulância:
+
+1. Entre como administrador.
+2. Na Central, use **Enviar chamado à ambulância**.
+3. Selecione a ambulância cadastrada e o local.
+4. Entre como equipe da ambulância e aceite o chamado no painel.
 
 ### Cuidados operacionais
 
