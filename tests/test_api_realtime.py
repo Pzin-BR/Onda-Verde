@@ -71,6 +71,32 @@ def test_central_recebe_atualizacoes_em_tempo_real(app, admin, ctx, deterministi
     assert admin.get("/api/estado").json["ambulancias"][0]["pos_m"] > prev             # estado muda sozinho conforme a simulação
 
 
+@pytest.mark.parametrize(("codigo", "pin"), (("AMB-01", "1111"), ("AMB-02", "2222"), ("AMB-03", "3333")))
+def test_chamados_de_todas_ambulancias_partem_da_base_e_hospital_do_local_do_chamado(
+        app, admin, ctx, deterministic_road_data, codigo, pin):
+    deterministic_road_data(app)
+    chamada = admin.post("/api/chamados", json={"ambulancia": codigo, "local_id": "OCOR1"}, headers=H)
+    equipe = crew(app, codigo, pin)
+    aceito = equipe.post(f"/api/chamados/{chamada.json['id']}/aceitar", headers=H)
+    assert aceito.status_code == 200
+
+    vehicle = ctx.world.vehicles[codigo]
+    base = ctx.db.get_local("BASE")
+    assert vehicle.geo.route["origem"]["id"] == "BASE"
+    assert vehicle.geo.position_at(0)[:2] == (base["lat"], base["lon"])
+
+    vehicle.s = vehicle.geo.length
+    vehicle.awaiting_hospital = True
+    vehicle.status = "AGUARDANDO_DESTINO"
+    route = ctx.world.choose_hospital(codigo, "HOSP1")
+    chamada_ponto = next(p for p in route["trajeto"] if p["kind"] == "chamado")
+    local_chamado = ctx.db.get_local("OCOR1")
+    assert chamada_ponto["id"] == "OCOR1"
+    assert (chamada_ponto["lat"], chamada_ponto["lon"]) == (local_chamado["lat"], local_chamado["lon"])
+    assert route["trajeto"][0]["id"] == "BASE"
+    assert route["destino"]["id"] == "HOSP1"
+
+
 def test_evento_novo_e_entregue_ao_assinante_ao_vivo(app, admin, ctx):
     q = ctx.bus.subscribe()
     ctx.world.emit("PASSAGEM", "teste", "INFO", sid="S1", amb="AMB-01")

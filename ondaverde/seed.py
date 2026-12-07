@@ -9,9 +9,9 @@ from . import config as C
 from .geo import haversine_m
 
 LOCAIS = [
-    ("BASE", "Base SAMU Central", "BASE", -31.3300, -54.1210),
-    ("HOSP1", "UPA", "HOSPITAL", -31.3300, -54.1005),
-    ("HOSP2", "Santa Casa de Caridade", "HOSPITAL", -31.3325, -54.1030),
+    ("BASE", "Base SAMU Central", "BASE", -31.32433317834516, -54.09334301197488),
+    ("HOSP1", "UPA", "HOSPITAL", -31.321980295664147, -54.09102479973798),
+    ("HOSP2", "Santa Casa de Caridade", "HOSPITAL", -31.326269016457818, -54.11086443093222),
     ("OCOR1", "Ocorrência — Bairro Norte", "OCORRENCIA", -31.3270, -54.1090),
 ]
 

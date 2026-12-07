@@ -168,7 +168,6 @@
     map.updateSemaforos(snap.semaforos); map.updateAmbulancias([a], a.codigo);
     const routeKey = `${a.rota_id}|${a.dist_total_m}`;
     if (routeKey !== mapRouteKey) { map.fitRoute(a.rota_dinamica || rotas.find(x => x.id === a.rota_id)); mapRouteKey = routeKey; }
-    if (!map.containsPoint(a.lat, a.lon)) map.panTo(a.lat, a.lon);
   }
 
   function onState(s) {
